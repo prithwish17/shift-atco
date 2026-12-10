@@ -7,7 +7,7 @@ import { format, addDays, startOfMonth, endOfMonth, eachDayOfInterval, isToday, 
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserProfile } from "@/hooks/useUsers";
 import { useHolidays } from "@/hooks/useHolidays";
-import { useRosterVisibility } from "@/hooks/useRosterPublication";
+import { FIRST_HALF_LAST_DAY, useRosterVisibility } from "@/hooks/useRosterPublication";
 import {
   useMySchedule,
   DUTY_CODES,
@@ -125,10 +125,13 @@ export default function EmployeeSchedule() {
     monthEnd
   );
 
-  const { isDateVisible, isLoading: visibilityLoading } = useRosterVisibility();
+  const { monthVisibility, isLoading: visibilityLoading } = useRosterVisibility();
   const isLoading = profileLoading || schedulesLoading;
-  // A future month stays hidden until a supervisor or admin publishes it.
-  const monthUnpublished = !visibilityLoading && !isDateVisible(currentMonth);
+  // A future month is released in two phases: the 1st–15th, then the whole
+  // month.  Until the first, none of it is shown.
+  const visibility = visibilityLoading ? null : monthVisibility(currentMonth);
+  const monthUnpublished = visibility === "hidden";
+  const monthHalfPublished = visibility === "first_half";
 
   const scheduleMap = useMemo(() => {
     const map = new Map<string, ScheduleType>();
@@ -296,6 +299,16 @@ export default function EmployeeSchedule() {
                 <span>
                   The {format(currentMonth, "MMMM yyyy")} roster is not published yet. Your duties will appear here once
                   a supervisor publishes it.
+                </span>
+              </div>
+            )}
+
+            {monthHalfPublished && (
+              <div className="mb-3 flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-300 sm:text-sm">
+                <Hourglass size={16} className="mt-0.5 shrink-0" />
+                <span>
+                  Only the 1st–{FIRST_HALF_LAST_DAY}th of the {format(currentMonth, "MMMM yyyy")} roster is published so
+                  far. Your duties for the rest of the month will appear once a supervisor publishes the full month.
                 </span>
               </div>
             )}

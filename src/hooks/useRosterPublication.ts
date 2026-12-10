@@ -6,6 +6,9 @@
  * (`roster_month_publications`, one row per published month).  The current
  * month and every earlier month are always visible.
  *
+ * A month is released in two phases: first the 1st to the 15th
+ * (`phase = 'first_half'`), then the whole month (`phase = 'full'`).
+ *
  * The gate follows the portal, not the viewer's role: every employee-portal
  * page hides unpublished months, including for a supervisor who has switched
  * to it, so it shows exactly what employees see.  Supervisor and WSO pages
@@ -26,9 +29,18 @@ const PUBLICATIONS_QUERY_KEY = ["roster-month-publications"] as const;
 /** Roles allowed to publish (mirrors the table's RLS). */
 const ROSTER_PUBLISHER_ROLES = new Set(["admin", "supervisor"]);
 
+export type RosterPublicationPhase = "first_half" | "full";
+
+/** Last day of the month employees see while only the first half is published. */
+export const FIRST_HALF_LAST_DAY = 15;
+
+/** How much of a month employees may see. */
+export type MonthVisibility = "hidden" | "first_half" | "full";
+
 export interface RosterMonthPublication {
   /** First day of the month, yyyy-MM-dd. */
   month: string;
+  phase: RosterPublicationPhase;
   published_by: string | null;
   published_at: string;
 }
@@ -47,11 +59,18 @@ export function useRosterPublications() {
         // Not in the generated types yet; the cast is confined to this call.
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         .from("roster_month_publications" as any)
-        .select("month, published_by, published_at")
+        // `*` rather than naming `phase`, so this keeps working if the phase
+        // migration has not been applied yet; a row without one is a full month.
+        .select("*")
         .gte("month", format(startOfMonth(new Date()), "yyyy-MM-dd"))
         .order("month");
       if (error) throw error;
-      return (data || []) as unknown as RosterMonthPublication[];
+      return ((data || []) as unknown as Array<Partial<RosterMonthPublication>>).map((row) => ({
+        month: row.month as string,
+        phase: row.phase === "first_half" ? "first_half" : "full",
+        published_by: row.published_by ?? null,
+        published_at: row.published_at as string,
+      })) as RosterMonthPublication[];
     },
     staleTime: 5 * 60_000,
   });
@@ -63,29 +82,45 @@ export function useRosterVisibility({ showAll = false }: { showAll?: boolean } =
 
   const canPublish = !!userRole && ROSTER_PUBLISHER_ROLES.has(userRole);
 
+  /** yyyy-MM → published phase. */
   const publishedMonths = useMemo(
-    () => new Set((publications || []).map((p) => p.month.slice(0, 7))),
+    () => new Map((publications || []).map((p) => [p.month.slice(0, 7), p.phase] as const)),
     [publications],
   );
 
-  /** Whether the month holding this date (yyyy-MM-dd or Date) may be shown. */
-  const isDateVisible = useCallback(
-    (value: Date | string) => {
-      if (showAll) return true;
+  /** How much of the month holding this date (yyyy-MM-dd or Date) may be shown. */
+  const monthVisibility = useCallback(
+    (value: Date | string): MonthVisibility => {
+      if (showAll) return "full";
       const month = typeof value === "string" ? value.slice(0, 7) : monthKey(value);
-      return month <= monthKey(new Date()) || publishedMonths.has(month);
+      if (month <= monthKey(new Date())) return "full";
+      return publishedMonths.get(month) ?? "hidden";
     },
     [showAll, publishedMonths],
   );
 
-  return { canPublish, isDateVisible, publishedMonths, isLoading };
+  /** Whether this exact day (yyyy-MM-dd or Date) may be shown. */
+  const isDateVisible = useCallback(
+    (value: Date | string) => {
+      const visibility = monthVisibility(value);
+      if (visibility !== "first_half") return visibility === "full";
+      const day = typeof value === "string" ? Number(value.slice(8, 10)) : value.getDate();
+      return day <= FIRST_HALF_LAST_DAY;
+    },
+    [monthVisibility],
+  );
+
+  return { canPublish, isDateVisible, monthVisibility, publishedMonths, isLoading };
 }
 
-/** Publish a month (any date inside it). */
+/**
+ * Publish a month (any date inside it) up to a phase: the 1st–15th, or the
+ * whole month.  Also moves an already-published month between the phases.
+ */
 export function usePublishRosterMonth() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: async (month: Date) => {
+    mutationFn: async ({ month, phase }: { month: Date; phase: RosterPublicationPhase }) => {
       const { data: auth } = await supabase.auth.getUser();
       const { error } = await supabase
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -93,9 +128,11 @@ export function usePublishRosterMonth() {
         .upsert(
           {
             month: format(startOfMonth(month), "yyyy-MM-dd"),
+            phase,
             published_by: auth.user?.id,
+            published_at: new Date().toISOString(),
           },
-          { onConflict: "month", ignoreDuplicates: true },
+          { onConflict: "month" },
         );
       if (error) throw error;
     },
@@ -103,7 +140,7 @@ export function usePublishRosterMonth() {
   });
 }
 
-/** Withdraw a published month. */
+/** Withdraw a published month entirely (both phases). */
 export function useUnpublishRosterMonth() {
   const qc = useQueryClient();
   return useMutation({

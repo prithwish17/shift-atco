@@ -24,7 +24,7 @@ import RosterGrid from "@/components/roster/RosterGrid";
 import RosterComingSoon, { ROSTER_COMING_SOON_MESSAGE } from "@/components/roster/RosterComingSoon";
 import RosterProvisionalNotice from "@/components/roster/RosterProvisionalNotice";
 import { useAuth } from "@/contexts/AuthContext";
-import { useRosterVisibility } from "@/hooks/useRosterPublication";
+import { FIRST_HALF_LAST_DAY, useRosterVisibility } from "@/hooks/useRosterPublication";
 import { useShiftRoster } from "@/hooks/useShiftRoster";
 import { useUserProfile } from "@/hooks/useUsers";
 import { buildRosterGrid, countMatches, type RosterGridModel } from "@/lib/rosterGrid";
@@ -256,8 +256,12 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
   // On the employee portal an unpublished future month is never fetched; the
   // supervisor and WSO pages see every month.  The rotation header below is a
   // fixed rule, so it still shows.
-  const { isDateVisible, isLoading: visibilityLoading } = useRosterVisibility({ showAll: !hideUnpublished });
+  const { isDateVisible, monthVisibility, isLoading: visibilityLoading } = useRosterVisibility({
+    showAll: !hideUnpublished,
+  });
   const dateVisible = isDateVisible(selectedDate);
+  // A month released only up to the 15th hides the days after it.
+  const monthHalfPublished = monthVisibility(selectedDate) === "first_half";
   const rosterUnpublished = !visibilityLoading && !dateVisible;
   const { data, isLoading, isFetching } = useShiftRoster(dateVisible ? selectedDate : "");
 
@@ -626,9 +630,15 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
           <CardContent className="flex flex-col items-center gap-2 py-10 text-center">
             <Hourglass className="h-6 w-6 text-amber-500" />
             <p className="text-sm font-medium">
-              The {format(selectedDateObj, "MMMM yyyy")} roster is not published yet
+              {monthHalfPublished
+                ? `Only the 1st–${FIRST_HALF_LAST_DAY}th of the ${format(selectedDateObj, "MMMM yyyy")} roster is published so far`
+                : `The ${format(selectedDateObj, "MMMM yyyy")} roster is not published yet`}
             </p>
-            <p className="text-xs text-muted-foreground">It will appear here once a supervisor publishes it.</p>
+            <p className="text-xs text-muted-foreground">
+              {monthHalfPublished
+                ? "The rest of the month will appear here once a supervisor publishes the full month."
+                : "It will appear here once a supervisor publishes it."}
+            </p>
           </CardContent>
         </Card>
       ) : (
