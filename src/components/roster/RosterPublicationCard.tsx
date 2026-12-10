@@ -81,8 +81,9 @@ export default function RosterPublicationCard() {
 
   const months = useMemo(() => {
     const current = startOfMonth(new Date());
-    return Array.from({ length: MONTHS_AHEAD }, (_, i) => addMonths(current, i + 1));
+    return Array.from({ length: MONTHS_AHEAD + 1 }, (_, i) => addMonths(current, i));
   }, []);
+  const currentKey = monthKey(new Date());
 
   const byMonth = useMemo(
     () => new Map(publications.map((p) => [p.month.slice(0, 7), p])),
@@ -109,7 +110,8 @@ export default function RosterPublicationCard() {
       <CardHeader className="pb-3">
         <CardTitle className="text-base">Roster publication</CardTitle>
         <CardDescription>
-          The employee portal always shows the current month. A future month is released in two steps: first
+          The employee portal shows the current month in full by default; it can be narrowed to the
+          1st–{FIRST_HALF_LAST_DAY}th. A future month is released in two steps: first
           the 1st–{FIRST_HALF_LAST_DAY}th, then the whole month. Until then it stays hidden there, for everyone.
           Supervisor and WSO roster pages always show every month.
         </CardDescription>
@@ -118,9 +120,17 @@ export default function RosterPublicationCard() {
         {months.map((month) => {
           const key = monthKey(month);
           const row = byMonth.get(key);
-          const visibility: MonthVisibility = row ? row.phase : "hidden";
+          const isCurrent = key === currentKey;
+          // The current month is fully visible unless narrowed to 1–15.
+          const visibility: MonthVisibility = row ? row.phase : isCurrent ? "full" : "hidden";
           const label = format(month, "MMMM yyyy");
-          const actions = actionsFor(visibility);
+          // For the current month, "unpublish" would hide it; offer 1–15 only,
+          // and resetting (removing the row) goes back to the full month.
+          const actions = isCurrent
+            ? visibility === "full"
+              ? (["first_half"] as Action[])
+              : (["full"] as Action[])
+            : actionsFor(visibility);
 
           return (
             <div
@@ -129,7 +139,10 @@ export default function RosterPublicationCard() {
             >
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <span className="text-sm font-medium">{label}</span>
+                  <span className="text-sm font-medium">
+                    {label}
+                    {isCurrent && <span className="ml-1 text-xs text-muted-foreground">(current)</span>}
+                  </span>
                   {isLoading ? (
                     <Badge variant="outline">Checking…</Badge>
                   ) : visibility === "full" ? (

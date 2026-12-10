@@ -93,7 +93,10 @@ export function useRosterVisibility({ showAll = false }: { showAll?: boolean } =
     (value: Date | string): MonthVisibility => {
       if (showAll) return "full";
       const month = typeof value === "string" ? value.slice(0, 7) : monthKey(value);
-      if (month <= monthKey(new Date())) return "full";
+      const current = monthKey(new Date());
+      if (month < current) return "full";
+      // The current month is visible in full unless it has been narrowed to 1–15.
+      if (month === current) return publishedMonths.get(month) ?? "full";
       return publishedMonths.get(month) ?? "hidden";
     },
     [showAll, publishedMonths],
