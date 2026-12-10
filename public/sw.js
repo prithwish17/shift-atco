@@ -10,7 +10,7 @@
 // 4. This worker calls skipWaiting(), activates, purges old caches, claims clients.
 // 5. The app listens for controllerchange and reloads the page once.
 
-const CACHE_VERSION = 'atcora-v3';
+const CACHE_VERSION = 'atcora-v4';
 const APP_SHELL = ['/', '/index.html'];
 
 // ──── Install: pre-cache app shell, skip waiting immediately if told to ────
