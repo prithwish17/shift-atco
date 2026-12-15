@@ -40,7 +40,8 @@ import {
 import { useAuth } from '@/contexts/AuthContext';
 import { useSarc, useSarcRuns, useSaveSarcRun } from '@/hooks/useSarc';
 import {
-    annexureTitle, formatDuration, indexImport, parseIamatcCsv, parseIamatcXlsx,
+    annexureTitle, formatDuration, IAMATC_MAX_BYTES, iamatcFileKind, indexImport, parseIamatcCsv,
+    parseIamatcXlsx,
     type IamatcHours, type IamatcImport, type SarcPeriod, type SarcRow,
 } from '@/domain/sarc';
 
@@ -169,16 +170,35 @@ export default function StressAllowanceRecovery() {
     }
 
     async function handleExtract(file: File) {
+        const kind = iamatcFileKind(file.name);
+        if (kind === 'xls') {
+            toast.error('Old Excel format (.xls)', {
+                description:
+                    'Open the file in Excel and use File → Save As → "Excel Workbook (.xlsx)" or "CSV", then upload that.',
+            });
+            return;
+        }
+        if (kind === 'unsupported') {
+            toast.error('Unsupported file type', {
+                description: 'Upload an IAMATC extract as CSV or Excel (.xlsx).',
+            });
+            return;
+        }
+        if (file.size === 0) {
+            toast.error('The file is empty', { description: `${file.name} has no content.` });
+            return;
+        }
+        if (file.size > IAMATC_MAX_BYTES) {
+            toast.error('The file is too large', {
+                description: 'An IAMATC extract is well under 25 MB. Check you picked the right file.',
+            });
+            return;
+        }
+
         try {
-            const fileName = file.name.toLowerCase();
-            const isWorkbook = fileName.endsWith('.xlsx');
-            if (!isWorkbook && !fileName.endsWith('.csv')) {
-                toast.error('Unsupported file type', {
-                    description: 'Upload an IAMATC extract as CSV or Excel (.xlsx).',
-                });
-                return;
-            }
-            const result = isWorkbook
+            // parseIamatcXlsx never throws; reading the file itself still can
+            // (it was moved or deleted after being picked, or permission lapsed).
+            const result = kind === 'xlsx'
                 ? await parseIamatcXlsx(await file.arrayBuffer())
                 : parseIamatcCsv(await file.text());
             setExtract(result);
@@ -186,7 +206,8 @@ export default function StressAllowanceRecovery() {
 
             if (!result.ok) {
                 toast.error('Could not read the extract', {
-                    description: result.issues[0]?.message,
+                    description: result.issues.find((entry) => entry.severity === 'error')?.message
+                        ?? result.issues[0]?.message,
                 });
                 return;
             }
@@ -197,7 +218,9 @@ export default function StressAllowanceRecovery() {
             });
         } catch (cause) {
             toast.error('Could not read the file', {
-                description: cause instanceof Error ? cause.message : 'Unknown error',
+                description:
+                    `${cause instanceof Error ? cause.message : 'Unknown error'}. ` +
+                    'Pick the file again; if it keeps failing, save it as CSV and upload that.',
             });
         }
     }
@@ -287,8 +310,19 @@ export default function StressAllowanceRecovery() {
     async function exportExcel() {
         if (!period || !evaluation) return;
 
+        let Workbook: typeof import('exceljs').Workbook;
         try {
-            const { Workbook } = await import('exceljs');
+            ({ Workbook } = await import('exceljs'));
+        } catch {
+            // A ~900 KB chunk fetched on demand; office networks that filter
+            // large scripts can block it. CSV and PDF need no download.
+            toast.error('Could not load the Excel exporter', {
+                description: 'Your network blocked the download. Use the CSV or PDF export instead, or try again on another network.',
+            });
+            return;
+        }
+
+        try {
             const workbook = new Workbook();
             const sheet = workbook.addWorksheet('Annexure-2', { views: [{ showGridLines: false }] });
             const lastRow = exportRows.length + 3;
@@ -452,7 +486,7 @@ export default function StressAllowanceRecovery() {
                                 </div>
                             ) : (
                                 <FileDropzone
-                                    accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                                    accept=".csv,text/csv,.xlsx,.xlsm,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,.xls"
                                     onFile={handleExtract}
                                     description="Drop the IAMATC extract as CSV or Excel (.xlsx), or click to choose"
                                 />
