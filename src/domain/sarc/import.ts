@@ -17,6 +17,7 @@
 import { parseDuration } from './duration';
 import { weightedTotal } from './engine';
 import type { IamatcHours, Seconds } from './types';
+import { elapsedText, isTimeFormat, readXlsxTable, SECONDS_PER_DAY, XlsxReadError } from './xlsx';
 
 /* ─── CSV ─────────────────────────────────────────────────────────────────── */
 
@@ -128,7 +129,9 @@ export interface IamatcImportIssue {
         | 'duplicate-emp-id'
         | 'unparseable-duration'
         | 'suspect-duration-format'
-        | 'total-mismatch';
+        | 'total-mismatch'
+        | 'unreadable-file'
+        | 'uncalculated-formula';
     severity: 'error' | 'warning';
     message: string;
     line?: number;
@@ -146,12 +149,35 @@ export function indexImport(result: IamatcImport): Map<string, IamatcHours> {
     return new Map(result.rows.map((row) => [row.empId, row.hours]));
 }
 
+/**
+ * How far down the file to look for the header. The extract often opens with a
+ * report title and date range above the column headings; a handful of rows is
+ * plenty, and stopping early keeps a stray "name" in some data row from being
+ * mistaken for a header in a file that has none.
+ */
+const HEADER_SEARCH_ROWS = 20;
+
+/**
+ * The header is the first row that carries every required column. Falling
+ * back to the first non-blank row keeps the "missing column" message pointing
+ * at something when no row qualifies.
+ */
+function findHeaderIndex(table: string[][]): number {
+    const limit = Math.min(table.length, HEADER_SEARCH_ROWS);
+    for (let index = 0; index < limit; index += 1) {
+        if (isBlankRow(table[index])) continue;
+        const columns = locateColumns(table[index]);
+        if (REQUIRED_COLUMNS.every((key) => columns[key] != null)) return index;
+    }
+    return table.findIndex((cells) => !isBlankRow(cells));
+}
+
 function parseIamatcTable(table: string[][]): IamatcImport {
     const issues: IamatcImportIssue[] = [];
 
     // Nothing is filtered out of `table`: a row's index is its line in the
     // source file, which is the only way a reported line number can be trusted.
-    const headerIndex = table.findIndex((cells) => !isBlankRow(cells));
+    const headerIndex = findHeaderIndex(table);
 
     if (headerIndex === -1 || table.length <= headerIndex + 1) {
         return {
@@ -287,49 +313,157 @@ export function parseIamatcCsv(text: string): IamatcImport {
     return parseIamatcTable(parseCsv(text));
 }
 
+/** File names the importer can read, by extension. */
+export type IamatcFileKind = 'csv' | 'xlsx' | 'xls' | 'unsupported';
+
 /**
- * Parse the first worksheet of an `.xlsx` IAMATC extract.
+ * Classify an upload by name. `.xls` is singled out because it is the likeliest
+ * wrong file — the old binary Excel format — and deserves a message that says
+ * how to fix it rather than a generic refusal.
+ */
+export function iamatcFileKind(fileName: string): IamatcFileKind {
+    const name = fileName.trim().toLowerCase();
+    if (name.endsWith('.csv')) return 'csv';
+    if (name.endsWith('.xlsx') || name.endsWith('.xlsm')) return 'xlsx';
+    if (name.endsWith('.xls')) return 'xls';
+    return 'unsupported';
+}
+
+/** Larger than any real extract by two orders of magnitude; refuses accidents. */
+export const IAMATC_MAX_BYTES = 25 * 1024 * 1024;
+
+const SAVE_AS_HINT =
+    'Open it in Excel and use File → Save As → "Excel Workbook (.xlsx)" or "CSV", then upload that.';
+
+/** A failed import, in the shape the page already knows how to show. */
+function fileError(message: string): IamatcImport {
+    return { rows: [], ok: false, issues: [{ code: 'unreadable-file', severity: 'error', message }] };
+}
+
+/**
+ * Parse the first worksheet of an `.xlsx` IAMATC extract. Never throws: every
+ * failure comes back as an `ok: false` result with a message saying what to do.
  *
- * Excel stores elapsed times as fractions of a day. `cell.text` applies the
- * worksheet's number format (for example `[h]:mm:ss`) before the common table
- * parser sees it, so 37:15 remains 37 hours and 15 minutes rather than 1.55.
+ * The built-in reader (`xlsx.ts`) is tried first because it needs no download.
+ * ExcelJS — a ~900 KB chunk fetched on demand — is the fallback, for the rare
+ * workbook the built-in reader does not handle. Office networks that filter
+ * large scripts can block that chunk, which is why it is no longer the first
+ * resort.
  */
 export async function parseIamatcXlsx(data: ArrayBuffer): Promise<IamatcImport> {
-    const { Workbook } = await import('exceljs');
-    const workbook = new Workbook();
-    await workbook.xlsx.load(data as unknown as Buffer);
+    try {
+        if (data.byteLength === 0) return fileError('The file is empty.');
+        if (data.byteLength > IAMATC_MAX_BYTES) {
+            return fileError('The file is larger than 25 MB, which is far bigger than an IAMATC extract.');
+        }
 
-    const sheet = workbook.worksheets[0];
-    if (!sheet) {
-        return {
-            rows: [],
-            ok: false,
-            issues: [{ code: 'no-rows', severity: 'error', message: 'The workbook has no worksheets.' }],
-        };
+        let builtInFailure: unknown = null;
+        try {
+            const { table, uncalculatedFormulas } = await readXlsxTable(data);
+            return withFormulaWarning(parseIamatcTable(table), uncalculatedFormulas);
+        } catch (cause) {
+            if (cause instanceof XlsxReadError) {
+                if (cause.code === 'legacy-or-encrypted') {
+                    return fileError(
+                        'This is an old-format Excel file (.xls) or a password-protected workbook, ' +
+                        `which cannot be read here. ${SAVE_AS_HINT} Remove any password first.`,
+                    );
+                }
+                if (cause.code === 'not-xlsx') {
+                    return fileError(`This file is not a real Excel .xlsx workbook, whatever its name says. ${SAVE_AS_HINT}`);
+                }
+                if (cause.code === 'no-worksheet') {
+                    return fileError('The workbook has no worksheets.');
+                }
+            }
+            // 'unsupported', 'corrupt' or something unexpected: let ExcelJS try.
+            builtInFailure = cause;
+        }
+
+        return await parseWithExcelJs(data, builtInFailure);
+    } catch (cause) {
+        return fileError(
+            `The workbook could not be read (${cause instanceof Error ? cause.message : 'unknown error'}). ${SAVE_AS_HINT}`,
+        );
+    }
+}
+
+function withFormulaWarning(result: IamatcImport, uncalculated: number): IamatcImport {
+    if (uncalculated === 0) return result;
+    return {
+        ...result,
+        issues: [
+            ...result.issues,
+            {
+                code: 'uncalculated-formula',
+                severity: 'warning',
+                message:
+                    `${uncalculated} formula cell${uncalculated > 1 ? 's have' : ' has'} no saved result and ` +
+                    'read as blank. Open the file in Excel, let it recalculate, save it, and upload it again.',
+            },
+        ],
+    };
+}
+
+/** The ExcelJS path on its own. Exported for the parity tests. */
+export async function parseWithExcelJs(data: ArrayBuffer, builtInFailure: unknown = null): Promise<IamatcImport> {
+    let Workbook: typeof import('exceljs').Workbook;
+    try {
+        ({ Workbook } = await import('exceljs'));
+    } catch {
+        // The chunk could not be fetched — blocked by a proxy or antivirus, or
+        // the connection dropped. Only reached when the built-in reader failed.
+        const reason = builtInFailure instanceof Error ? ` (${builtInFailure.message})` : '';
+        return fileError(
+            `This workbook needs the full Excel reader, which your network did not allow to download${reason}. ` +
+            'Save the file as CSV in Excel (File → Save As → "CSV") and upload that instead.',
+        );
     }
 
-    const cellText = (row: number, column: number) => {
-        const cell = sheet.getCell(row, column);
-        if (!(cell.value instanceof Date)) return cell.text;
+    const workbook = new Workbook();
+    try {
+        await workbook.xlsx.load(data as unknown as Buffer);
+    } catch {
+        return fileError(`This is not a readable .xlsx workbook. ${SAVE_AS_HINT}`);
+    }
 
-        // ExcelJS converts cells formatted as `[h]:mm:ss` into Date objects
-        // when loading a workbook. Convert its 1899-12-30 serial-date origin
-        // back to an elapsed `h:mm:ss` string so a value over 24 hours retains
-        // its total duration rather than becoming a calendar date.
-        const seconds = Math.round((cell.value.getTime() - Date.UTC(1899, 11, 30)) / 1000);
-        if (seconds < 0) return cell.text;
-        const h = Math.floor(seconds / 3600);
-        const m = Math.floor((seconds % 3600) / 60);
-        const s = seconds % 60;
-        return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    const sheet = workbook.worksheets[0];
+    if (!sheet) return fileError('The workbook has no worksheets.');
+
+    // ExcelJS turns a time-formatted serial into a Date counted from the
+    // workbook's epoch: 1899-12-30 normally, 1904-01-01 for workbooks saved
+    // with the 1904 date system. Using the wrong one moves every figure by
+    // four years' worth of hours.
+    const epoch = workbook.properties?.date1904 ? Date.UTC(1904, 0, 1) : Date.UTC(1899, 11, 30);
+    let uncalculated = 0;
+
+    const cellText = (row: number, column: number): string => {
+        const cell = sheet.getCell(row, column);
+        const raw: unknown = cell.value;
+        const isFormula = raw !== null && typeof raw === 'object' && !(raw instanceof Date) &&
+            ('formula' in raw || 'sharedFormula' in raw);
+
+        // A formula cell carries its last calculated value in `result`.
+        const value = isFormula ? (raw as { result?: unknown }).result : raw;
+
+        if (value instanceof Date) {
+            const seconds = Math.round((value.getTime() - epoch) / 1000);
+            return seconds < 0 ? cell.text : elapsedText(seconds);
+        }
+        if (typeof value === 'number' && isTimeFormat(cell.numFmt)) {
+            return value < 0 ? cell.text : elapsedText(Math.round(value * SECONDS_PER_DAY));
+        }
+        if (!isFormula) return cell.text;
+        if (value == null) { uncalculated += 1; return ''; }
+        if (typeof value === 'object' && 'error' in value) return String((value as { error: unknown }).error);
+        return String(value);
     };
 
-    const table = Array.from({ length: sheet.rowCount }, (_, rowIndex) =>
-        Array.from(
-            { length: sheet.columnCount },
-            (_, columnIndex) => cellText(rowIndex + 1, columnIndex + 1),
-        ),
+    const rowCount = Math.min(sheet.rowCount, 100_000);
+    const columnCount = Math.min(sheet.columnCount, 500);
+    const table = Array.from({ length: rowCount }, (_, rowIndex) =>
+        Array.from({ length: columnCount }, (_, columnIndex) => cellText(rowIndex + 1, columnIndex + 1)),
     );
 
-    return parseIamatcTable(table);
+    return withFormulaWarning(parseIamatcTable(table), uncalculated);
 }
