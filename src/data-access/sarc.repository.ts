@@ -21,6 +21,7 @@
  */
 
 import { supabase } from '@/integrations/supabase/client';
+import { fetchScheduleRowsInRange } from '@/data-access/schedule-reads';
 import type {
     EmployeeMetadata,
     RosterMember,
@@ -113,22 +114,56 @@ interface ScheduleRow {
     duty_code: string | null;
 }
 
+/** Days per slice of the roster read; each slice is ~2,500 rows, three pages. */
+const ROSTER_SLICE_DAYS = 7;
+
+/** Split an inclusive ISO date range into consecutive slices of `days` days. */
+export function sliceDateRange(
+    start: string,
+    end: string,
+    days: number,
+): Array<{ start: string; end: string }> {
+    const slices: Array<{ start: string; end: string }> = [];
+    const iso = (date: Date) => date.toISOString().slice(0, 10);
+    const last = new Date(`${end}T00:00:00Z`);
+
+    for (
+        let from = new Date(`${start}T00:00:00Z`);
+        from <= last;
+        from = new Date(from.getTime() + days * 86_400_000)
+    ) {
+        const to = new Date(from.getTime() + (days - 1) * 86_400_000);
+        slices.push({ start: iso(from), end: iso(to < last ? to : last) });
+    }
+    return slices;
+}
+
 /**
  * Every duty cell in the period, folded into one roster member per employee.
  *
- * Ordering by (employee_code, duty_date) keeps pagination stable — an unordered
- * range query can repeat or drop rows between pages.
+ * This read used to page with OFFSET ordered by (employee_code, duty_date).
+ * Every page re-sorted and discarded the rows before it, so page n cost O(n)
+ * and the pages ran one after another: a two-month period (~23,000 cells)
+ * took well over a minute before the statement could appear.
+ *
+ * It now goes through the shared keyset reader, which walks the
+ * `(duty_date, employee_code)` index at constant cost per page, and reads the
+ * period as weekly slices in parallel, so the wall time is that of one slice.
+ * Slices do not overlap and the fold below is order-independent.
  */
 export async function fetchRoster(period: SarcPeriod): Promise<RosterMember[]> {
-    const rows = await fetchAllPages<ScheduleRow>('employee_schedules', (from, to) =>
-        (supabase.from('employee_schedules' as any) as any)
-            .select('employee_code, employee_name, duty_date, duty_code')
-            .gte('duty_date', period.start)
-            .lte('duty_date', period.end)
-            .order('employee_code', { ascending: true })
-            .order('duty_date', { ascending: true })
-            .range(from, to),
-    );
+    const slices = await Promise.all(
+        sliceDateRange(period.start, period.end, ROSTER_SLICE_DAYS).map((slice) =>
+            fetchScheduleRowsInRange<ScheduleRow>({
+                startDate: slice.start,
+                endDate: slice.end,
+                columns: 'employee_code, employee_name, duty_date, duty_code',
+            }),
+        ),
+    ).catch((cause: unknown) => {
+        throw asError(cause, 'employee_schedules');
+    });
+    const rows = slices.flat();
 
     const byEmployee = new Map<string, RosterMember>();
     for (const row of rows) {
