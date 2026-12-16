@@ -32,13 +32,30 @@
  *
  * Unchanged: the Config lookup, date canonicalisation, the day/night column
  * mapping, `isAccUnit`, and the special-row ranges.
+ *
+ * ── Training and crossed-out text ───────────────────────────────────────────
+ *
+ * The grid is now read down to the sheet's summary table instead of stopping at
+ * row 40, so the TRAINING and REMARK rows below LEAVE come through; a label
+ * merged down column D is carried to every row it covers.  Text that is struck
+ * through in the sheet is dropped (see readCleanValues_), so a cancelled name
+ * or training line no longer shows as if it stood.  Run testTraining() after
+ * deploying.
  */
 
 /** Set to true to make ?date= filter strictly.  See honourRequestedDate_ below. */
 var STRICT_DATE_FILTER = false;
 
-/** The block scanned for the main grid.  Column D is the unit label, E..K the data. */
-var GRID_RANGE = "D13:K40";
+/**
+ * The block scanned for the main grid.  Column D is the unit label, E..K the
+ * data.  It runs from GRID_TOP down to the sheet's summary table (the row whose
+ * D/E read "LEAVES" / "TRAINING"), never past GRID_MAX_ROW.
+ *
+ * It used to stop at row 40, which cut off the TRAINING and REMARK rows every
+ * template keeps below LEAVE (rows 40-48), so most rosters showed no training.
+ */
+var GRID_TOP = 13;
+var GRID_MAX_ROW = 75;
 
 function doGet(e) {
   // Safeguard for manual runs in editor
@@ -108,7 +125,7 @@ function doGet(e) {
 /**
  * NIGHT SHIFT LOGIC
  *
- * Column layout across GRID_RANGE (D=0):
+ * Column layout across the grid block (D=0):
  *   E(1) F(2) G(3)  =  RSR / ACC-PLR / ACC-ALPHA, 1st half
  *   H(4)            =  the sheet's black divider column — no data
  *   I(5) J(6) K(7)  =  RSR / ACC-PLR / ACC-ALPHA, 2nd half
@@ -119,7 +136,7 @@ function parseNightShift(sheet, meta, results) {
   extractRange(sheet, "E11:K11", "CMD", "HQ", results, meta);
 
   // 2. Main grid
-  const scan = readGrid_(sheet, GRID_RANGE);
+  const scan = readGrid_(sheet);
 
   scan.grid.forEach(function (row, r) {
     const unit = row[0];
@@ -147,7 +164,7 @@ function parseNightShift(sheet, meta, results) {
 /**
  * DAY SHIFT LOGIC
  *
- * Column layout across GRID_RANGE (D=0):
+ * Column layout across the grid block (D=0):
  *   E(1) F(2)  =  RSR          (two sub-columns)
  *   G(3) H(4)  =  ACC PLR
  *   I(5) J(6)  =  ACC ALPHA
@@ -158,7 +175,7 @@ function parseDayShift(sheet, meta, results) {
   extractRange(sheet, "E10:K10", "WSO", "HQ", results, meta);
   extractRange(sheet, "E11:K11", "CMD", "HQ", results, meta);
 
-  const scan = readGrid_(sheet, GRID_RANGE);
+  const scan = readGrid_(sheet);
 
   scan.grid.forEach(function (row, r) {
     const unit = row[0];
@@ -195,9 +212,9 @@ function parseDayShift(sheet, meta, results) {
  * Returns { grid, spans, unitAt } where `spans` maps "r,c" to the number of rows
  * the merge anchored there covers.
  */
-function readGrid_(sheet, rangeA1) {
-  const range = sheet.getRange(rangeA1);
-  const grid = range.getValues();
+function readGrid_(sheet) {
+  const range = sheet.getRange("D" + GRID_TOP + ":K" + gridBottom_(sheet));
+  const grid = readCleanValues_(range);
   const top = range.getRow();
   const left = range.getColumn();
   const rowCount = grid.length;
@@ -216,6 +233,16 @@ function readGrid_(sheet, rangeA1) {
     // outside the block too, so our cell is "" and is skipped either way.
     if (r < 0 || c < 0 || r >= rowCount || c >= colCount) return;
 
+    // A unit label merged down column D ("TRAINING" over several rows) leaves
+    // every row under it blank, and a blank label skips the row — so training
+    // lines written beside it were dropped.  The label is carried down.
+    if (c === 0) {
+      for (let i = 1; i < m.getNumRows() && r + i < rowCount; i++) {
+        if (!grid[r + i][0]) grid[r + i][0] = grid[r][0];
+      }
+      return;
+    }
+
     spans[r + ',' + c] = m.getNumRows();
   });
 
@@ -224,6 +251,64 @@ function readGrid_(sheet, rangeA1) {
     spans: spans,
     unitAt: grid.map(function (row) { return row[0]; })
   };
+}
+
+/**
+ * The last row of the grid block: the row above the sheet's summary table, or
+ * GRID_MAX_ROW when the table is not there.
+ */
+function gridBottom_(sheet) {
+  const labels = sheet.getRange("D" + GRID_TOP + ":E" + GRID_MAX_ROW).getDisplayValues();
+  for (let i = 0; i < labels.length; i++) {
+    const d = labels[i][0].toString().trim().toUpperCase();
+    const e = labels[i][1].toString().trim().toUpperCase();
+    if (d === "LEAVES" && e === "TRAINING") return Math.max(GRID_TOP, GRID_TOP + i - 1);
+  }
+  return GRID_MAX_ROW;
+}
+
+/**
+ * getValues(), minus any text that is crossed out.
+ *
+ * The sheets strike a name through instead of deleting it when a duty is
+ * cancelled or changed, and getValues() returns the struck text as if it still
+ * stood.  A cell struck through as a whole reads as empty; a cell with only
+ * some words struck keeps the rest.  Numbers and dates have no rich text and
+ * are returned as they are.
+ */
+function readCleanValues_(range) {
+  const values = range.getValues();
+  const rich = range.getRichTextValues();
+  const lines = range.getFontLines();
+
+  return values.map(function (row, r) {
+    return row.map(function (value, c) {
+      if (lines[r][c] === "line-through") return "";
+
+      const text = rich[r] && rich[r][c];
+      if (!text) return value;
+
+      let struck = false;
+      const kept = text.getRuns().map(function (run) {
+        const style = run.getTextStyle();
+        if (style && style.isStrikethrough()) {
+          struck = true;
+          return "";
+        }
+        return run.getText();
+      }).join("");
+
+      if (!struck) return value;
+
+      // Tidy what is left: the struck words leave doubled spaces and lines that
+      // held nothing else.
+      return kept
+        .split("\n")
+        .map(function (line) { return line.replace(/\s+/g, " ").trim(); })
+        .filter(function (line) { return line && !/^[-\/,+&:]+$/.test(line); })
+        .join("\n");
+    });
+  });
 }
 
 /**
@@ -311,7 +396,7 @@ function isAccUnit(unitStr) {
  * apart.
  */
 function extractRange(sheet, rangeStr, pos, unit, targetArray, meta) {
-  const values = sheet.getRange(rangeStr).getValues();
+  const values = readCleanValues_(sheet.getRange(rangeStr));
   values.forEach(row => extractNames(row, pos, unit, targetArray, meta));
 }
 
@@ -468,7 +553,7 @@ function testAllDates() {
  *
  * Run this once after deploying: each line is a controller the previous version
  * was dropping from all but the first sector.  An empty result across the board
- * means the merges are not being seen — check GRID_RANGE covers the unit block.
+ * means the merges are not being seen — check GRID_TOP and gridBottom_() cover the unit block.
  */
 function testMerges() {
   const configData = SpreadsheetApp.getActiveSpreadsheet()
@@ -491,6 +576,35 @@ function testMerges() {
     console.log('%s / %s -> %s rows, %s covering', team, shift, parsed.length, covering.length);
     covering.forEach(function (r) {
       console.log('    %s  [%s]  %s', r.unit, r.position, r.employee_name);
+    });
+  }
+}
+
+/**
+ * Prints the TRAINING and REMARK lines each team/shift emits.  Run after
+ * deploying: every roster whose sheet has training written in it should list
+ * lines here.
+ */
+function testTraining() {
+  const configData = SpreadsheetApp.getActiveSpreadsheet()
+    .getSheetByName("Config").getDataRange().getValues();
+
+  for (let i = 1; i < configData.length; i++) {
+    const team = configData[i][0], shift = configData[i][1];
+    if (!team || !shift) continue;
+
+    const parsed = JSON.parse(doGet({ parameter: { team: team, shift: shift } }).getContent());
+    if (parsed.error) {
+      console.log('%s / %s -> ERROR: %s', team, shift, parsed.error);
+      continue;
+    }
+
+    const notes = parsed.filter(function (r) {
+      return /TRAINING|REMARK/i.test(r.unit);
+    });
+    console.log('%s / %s -> %s training/remark line(s)', team, shift, notes.length);
+    notes.forEach(function (r) {
+      console.log('    [%s] %s', r.unit, String(r.employee_name).slice(0, 100));
     });
   }
 }

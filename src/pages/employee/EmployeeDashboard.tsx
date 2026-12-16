@@ -1,28 +1,27 @@
 import React, { useMemo, useState, useEffect } from "react";
 import { DashboardLayout } from "@/components/DashboardLayout";
-import { Calendar, CalendarDays, FileText, Clock, Shield, Users, AlertTriangle, CheckCircle, XCircle, Award, Mail, Waves, Eye, Phone, MapPin, Hash, FileCheck, Globe, Star, ChevronLeft, ChevronRight, ArrowLeftRight, FlaskConical, X, Moon } from "lucide-react";
+import { Calendar, CalendarDays, FileText, Clock, Shield, Users, AlertTriangle, CheckCircle, Award, Mail, Waves, Phone, MapPin, Hash, ChevronRight, ArrowLeftRight, FlaskConical, X, Cake, Briefcase } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserProfile } from "@/hooks/useUsers";
-import { useNightAllocationEnabled } from "@/hooks/useNightAllocationEnabled";
-import { useLeaveBalances } from "@/hooks/useLeaves";
 import { useMyRoster } from "@/hooks/useRosters";
 import { useMySchedule, DUTY_DESCRIPTIONS } from "@/hooks/useEmployeeSchedules";
 import { isFinalLeaveApproved, useMyLeaveRequests } from "@/hooks/useLeaveRequests";
 import { useDutyExchanges } from "@/hooks/useDutyExchanges";
+import { useHolidaysByYear, useNextHoliday } from "@/hooks/useHolidayDashboard";
+import { useMyLeaveBalanceSummary } from "@/hooks/useMyLeaveBalanceSummary";
+import { LEAVE_TYPES } from "@/lib/leaveConstants";
+import { isCompOffEligibleDutyCode } from "@/utils/leaveCalculations";
 import { buildEmployeeLicenseHealth, type LicenseWithExtras } from "@/hooks/useLicenseDashboard";
 import { extractTraineeMilestone, getScheduledTraineeMilestone } from "@/lib/traineeMilestones";
 import { OjtDashboardSummary } from "@/components/ojt/OjtDashboardSummary";
 import { AnnouncementBanner } from "@/components/announcements/AnnouncementBanner";
-import { DemoWelcomeCard } from "@/components/announcements/DemoWelcomeCard";
-import { format, addDays, isSameDay, parse, parseISO, differenceInDays, startOfMonth, endOfMonth, eachDayOfInterval, isAfter, isBefore } from "date-fns";
+import { format, addDays, isSameDay, parse, parseISO, startOfMonth, endOfMonth, eachDayOfInterval, isAfter, isBefore, startOfDay, differenceInCalendarDays, differenceInYears } from "date-fns";
 import { parseRosterDate } from "@/lib/rosterDate";
 import { dropOffTeamRosterRows } from "@/lib/shiftRoster";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 
 const DOUBLE_DUTY_CODES = new Set(["M+A", "A+M"]);
@@ -36,24 +35,51 @@ const LICENSE_LABELS: Record<string, string> = {
   occ: "Oceanic",
 };
 
+const HOLIDAY_TYPE_LABELS: Record<string, string> = {
+  CH: "Closed Holiday",
+  NH: "National Holiday",
+  RH: "Restricted Holiday",
+};
+
+/** A profile date column ("1990-08-15") as a local date, or null. */
+function parseProfileDate(value?: string | null): Date | null {
+  if (!value) return null;
+  const parsed = parseISO(String(value).slice(0, 10));
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/** "15 Aug 1990", or "—" when the date is missing. */
+function formatProfileDate(value?: string | null): string {
+  const parsed = parseProfileDate(value);
+  return parsed ? format(parsed, "dd MMM yyyy") : value ? String(value) : "—";
+}
+
 /** Color map for duty code badges */
 function getDutyBadgeColor(code: string): string {
   const c = code?.toUpperCase() || "";
-  if (c === "M" || c === "M+A" || c === "CO+M" || c === "SUN+M") return "bg-yellow-100 text-yellow-700";
-  if (c === "A" || c === "A+M" || c === "CO+A" || c === "SUN+A") return "bg-orange-100 text-orange-700";
-  if (c === "N" || c === "CO+N" || c === "SUN+N" || c === "SAT+N") return "bg-blue-100 text-blue-700";
-  if (c === "NO" || c === "SAT+NO" || c === "SUN+NO") return "bg-indigo-100 text-indigo-700";
-  if (c === "CO") return "bg-teal-100 text-teal-700";
-  if (c === "LEAVE" || c === "SL") return "bg-red-100 text-red-700";
-  if (c === "CH") return "bg-lime-100 text-lime-700";
-  if (c === "NH") return "bg-green-100 text-green-700";
-  if (c === "GO") return "bg-lime-100 text-lime-700";
-  if (c === "G") return "bg-neutral-100 text-neutral-700";
-  if (c === "NA") return "bg-gray-100 text-gray-700";
-  if (c.startsWith("SAT")) return "bg-cyan-100 text-cyan-700";
-  if (c.startsWith("SUN")) return "bg-purple-100 text-purple-700";
-  if (c === "T" || c === "TR") return "bg-rose-100 text-rose-700";
-  return "bg-slate-100 text-slate-700";
+  if (c === "M" || c === "M+A" || c === "CO+M" || c === "SUN+M") return "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-300";
+  if (c === "A" || c === "A+M" || c === "CO+A" || c === "SUN+A") return "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-300";
+  if (c === "N" || c === "CO+N" || c === "SUN+N" || c === "SAT+N") return "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300";
+  if (c === "NO" || c === "SAT+NO" || c === "SUN+NO") return "bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300";
+  if (c === "CO") return "bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300";
+  if (c === "LEAVE" || c === "SL") return "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300";
+  if (c === "CH") return "bg-lime-100 text-lime-700 dark:bg-lime-900/30 dark:text-lime-300";
+  if (c === "NH") return "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300";
+  if (c === "GO") return "bg-lime-100 text-lime-700 dark:bg-lime-900/30 dark:text-lime-300";
+  if (c === "G") return "bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300";
+  if (c === "NA") return "bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-300";
+  if (c.startsWith("SAT")) return "bg-cyan-100 text-cyan-700 dark:bg-cyan-900/30 dark:text-cyan-300";
+  if (c.startsWith("SUN")) return "bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300";
+  if (c === "T" || c === "TR") return "bg-rose-100 text-rose-700 dark:bg-rose-900/30 dark:text-rose-300";
+  return "bg-slate-100 text-slate-700 dark:bg-slate-900/30 dark:text-slate-300";
+}
+
+
+/** "COMP_OFF" → "Compensatory Off", falling back to the code itself. */
+function getLeaveTypeLabel(code?: string | null): string {
+  const value = String(code || "").trim();
+  if (!value) return "Leave";
+  return LEAVE_TYPES.find((type) => type.value.toUpperCase() === value.toUpperCase())?.label ?? value;
 }
 
 function isDoubleDuty(code?: string): boolean {
@@ -186,27 +212,10 @@ function sortRosterEntriesByShift<T extends { shift: string }>(entries: T[]): T[
   });
 }
 
-const DASHBOARD_LEAVE_CALENDAR_STYLES = {
-  applied: {
-    label: "REQ",
-    legend: "Applied",
-    cellClass: "bg-amber-50 text-amber-900 ring-1 ring-amber-200",
-    badgeClass: "bg-amber-200 text-amber-900",
-  },
-  approved: {
-    label: "LEAVE",
-    legend: "Approved",
-    cellClass: "bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200",
-    badgeClass: "bg-emerald-200 text-emerald-900",
-  },
-} as const;
-
 export default function EmployeeDashboard() {
   const { user, userRole } = useAuth();
   const { profile, isLoading: profileLoading } = useUserProfile(user?.id);
-  const { enabled: nightAllocationEnabled } = useNightAllocationEnabled();
   const currentYear = new Date().getFullYear();
-  const [currentMonthDate, setCurrentMonthDate] = useState(() => new Date());
   const [isBaBannerDismissed, setIsBaBannerDismissed] = useState(false);
 
   // Check localStorage for banner dismissal (resets daily)
@@ -217,14 +226,13 @@ export default function EmployeeDashboard() {
       setIsBaBannerDismissed(true);
     }
   }, []);
-  const currentMonthStart = format(startOfMonth(currentMonthDate), "yyyy-MM-dd");
-  const currentMonthEnd = format(endOfMonth(currentMonthDate), "yyyy-MM-dd");
+  const currentMonthStart = format(startOfMonth(new Date()), "yyyy-MM-dd");
+  const currentMonthEnd = format(endOfMonth(new Date()), "yyyy-MM-dd");
 
   const today = format(new Date(), "yyyy-MM-dd");
   const weekEnd = format(addDays(new Date(), 9), "yyyy-MM-dd");
   const employeeEmpId = profile?.employee_id ? String(profile.employee_id) : null;
 
-  const { data: balances } = useLeaveBalances(user?.id);
   // The Duty Overview only reads today + tomorrow, so ask for exactly that.
   const { data: myRoster, isLoading: rosterLoading } = useMyRoster(
     profile?.full_name,
@@ -243,6 +251,19 @@ export default function EmployeeDashboard() {
   );
   const { data: myLeaveRequests = [] } = useMyLeaveRequests(user?.id);
   const { data: myExchanges = [] } = useDutyExchanges(user?.id);
+  const leaveBalance = useMyLeaveBalanceSummary(employeeEmpId);
+  // Next year's list too, so December still finds January's holiday.
+  const { data: holidaysThisYear = [] } = useHolidaysByYear(currentYear);
+  const { data: holidaysNextYear = [] } = useHolidaysByYear(currentYear + 1);
+  const allUpcomingHolidays = useMemo(() => [...holidaysThisYear, ...holidaysNextYear], [holidaysThisYear, holidaysNextYear]);
+  const nextHoliday = useNextHoliday(allUpcomingHolidays);
+  // The employee's own duty on that holiday decides whether it earns a comp-off.
+  const { data: nextHolidaySchedule = [], isLoading: nextHolidayScheduleLoading } = useMySchedule(
+    employeeEmpId || undefined,
+    nextHoliday?.holiday_date,
+    nextHoliday?.holiday_date,
+    { enabled: Boolean(employeeEmpId && nextHoliday?.holiday_date) },
+  );
 
   const pendingExchanges = useMemo(() => {
     return myExchanges.filter((ex: any) => {
@@ -317,8 +338,6 @@ export default function EmployeeDashboard() {
     return match;
   }, [myBaTestEntry]);
 
-  const yearBalances = balances?.filter(b => b.year === currentYear) || [];
-  const compOff = yearBalances.find(b => b.leave_type === "comp_off");
 
   // 2-day roster + schedule lookup
   const now = new Date();
@@ -358,125 +377,237 @@ export default function EmployeeDashboard() {
   // that fetch fails — even though the duty is marked.
   const dutyOverviewLoading = profileLoading || !profile || rosterLoading || scheduleLoading;
 
-  const dashboardCalendarCells = useMemo(() => {
-    const year = currentMonthDate.getFullYear();
-    const month = currentMonthDate.getMonth();
-    const firstDay = new Date(year, month, 1).getDay();
-    const daysInMonth = new Date(year, month + 1, 0).getDate();
-    const cells: { day: number | null; iso: string | null }[] = [];
-
-    for (let i = 0; i < firstDay; i++) {
-      cells.push({ day: null, iso: null });
-    }
-
-    for (let day = 1; day <= daysInMonth; day++) {
-      cells.push({
-        day,
-        iso: `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
-      });
-    }
-
-    return cells;
-  }, [currentMonthDate]);
-
-  const approvedLeaveDates = useMemo(() => {
-    const dates = new Set<string>();
-    monthlySchedule.forEach((entry) => {
-      if (entry.duty_code === "LEAVE") dates.add(entry.duty_date);
-    });
-
-    if (dates.size > 0) return dates;
-
+  /**
+   * Leave This Month: every approved leave day this calendar month, with its
+   * type.  Approved requests give the type and range; LEAVE days in the
+   * schedule that no request covers (leave entered straight into the sheet) are
+   * listed as plain "Leave".  These are the same two sources the old leave
+   * calendar coloured.
+   */
+  const leaveThisMonth = useMemo(() => {
     const monthStartDate = parseISO(currentMonthStart);
     const monthEndDate = parseISO(currentMonthEnd);
+    const covered = new Set<string>();
+    const items: { key: string; type: string; start: string; end: string; days: number; source: "request" | "schedule" }[] = [];
 
     myLeaveRequests
       .filter((request) => isFinalLeaveApproved(request))
       .forEach((request) => {
         const requestStart = parseISO(request.start_date);
         const requestEnd = parseISO(request.end_date);
+        if (Number.isNaN(requestStart.getTime()) || Number.isNaN(requestEnd.getTime())) return;
         if (isAfter(requestStart, monthEndDate) || isBefore(requestEnd, monthStartDate)) return;
 
         const boundedStart = isBefore(requestStart, monthStartDate) ? monthStartDate : requestStart;
         const boundedEnd = isAfter(requestEnd, monthEndDate) ? monthEndDate : requestEnd;
+        const days = eachDayOfInterval({ start: boundedStart, end: boundedEnd }).map((day) => format(day, "yyyy-MM-dd"));
+        days.forEach((day) => covered.add(day));
 
-        eachDayOfInterval({ start: boundedStart, end: boundedEnd }).forEach((day) => {
-          dates.add(format(day, "yyyy-MM-dd"));
+        items.push({
+          key: request.id,
+          type: getLeaveTypeLabel(request.leave_type),
+          start: days[0],
+          end: days[days.length - 1],
+          days: days.length,
+          source: "request",
         });
       });
 
-    return dates;
+    // Schedule-only LEAVE days, grouped into runs of consecutive dates.
+    const scheduleOnly = monthlySchedule
+      .filter((entry) => entry.duty_code === "LEAVE" && !covered.has(entry.duty_date))
+      .map((entry) => entry.duty_date)
+      .sort();
+    scheduleOnly.forEach((day) => {
+      const last = items[items.length - 1];
+      if (last && last.source === "schedule" && format(addDays(parseISO(last.end), 1), "yyyy-MM-dd") === day) {
+        last.end = day;
+        last.days += 1;
+      } else {
+        items.push({ key: `schedule-${day}`, type: "Leave", start: day, end: day, days: 1, source: "schedule" });
+      }
+      covered.add(day);
+    });
+
+    items.sort((left, right) => left.start.localeCompare(right.start));
+    return { items, totalDays: covered.size };
   }, [currentMonthEnd, currentMonthStart, monthlySchedule, myLeaveRequests]);
 
-  const appliedLeaveDates = useMemo(() => {
-    const dates = new Set<string>();
-    const monthStartDate = parseISO(currentMonthStart);
-    const monthEndDate = parseISO(currentMonthEnd);
+  /** Leave requests still waiting on a WSO or supervisor, oldest first. */
+  const pendingLeaveRequests = useMemo(
+    () =>
+      myLeaveRequests
+        .filter((request) => request.status === "Pending WSO" || request.status === "Pending Supervisor")
+        .sort((left, right) => left.start_date.localeCompare(right.start_date)),
+    [myLeaveRequests],
+  );
 
-    myLeaveRequests
-      .filter((request) => request.status === "Pending WSO" || request.status === "Pending Supervisor")
-      .forEach((request) => {
-        const requestStart = parseISO(request.start_date);
-        const requestEnd = parseISO(request.end_date);
-        if (isAfter(requestStart, monthEndDate) || isBefore(requestEnd, monthStartDate)) return;
-
-        const boundedStart = isBefore(requestStart, monthStartDate) ? monthStartDate : requestStart;
-        const boundedEnd = isAfter(requestEnd, monthEndDate) ? monthEndDate : requestEnd;
-
-        eachDayOfInterval({ start: boundedStart, end: boundedEnd }).forEach((day) => {
-          dates.add(format(day, "yyyy-MM-dd"));
-        });
-      });
-
-    return dates;
-  }, [currentMonthEnd, currentMonthStart, myLeaveRequests]);
-
-  const dashboardLeaveCalendar = useMemo(() => {
-    const map = new Map<string, (typeof DASHBOARD_LEAVE_CALENDAR_STYLES)[keyof typeof DASHBOARD_LEAVE_CALENDAR_STYLES]>();
-
-    appliedLeaveDates.forEach((date) => {
-      map.set(date, DASHBOARD_LEAVE_CALENDAR_STYLES.applied);
+  /** Today and the next six days, each with its scheduled duty (if published). */
+  const upcomingDuties = useMemo(() => {
+    const byDate = new Map(mySchedule.map((entry) => [entry.duty_date, entry]));
+    return Array.from({ length: 7 }, (_, offset) => {
+      const date = addDays(startOfDay(new Date()), offset);
+      const iso = format(date, "yyyy-MM-dd");
+      const duty = byDate.get(iso) ?? null;
+      return {
+        iso,
+        date,
+        isToday: offset === 0,
+        duty,
+        description: duty ? duty.duty_description || DUTY_DESCRIPTIONS[duty.duty_code] || duty.duty_code : "",
+      };
     });
-
-    approvedLeaveDates.forEach((date) => {
-      map.set(date, DASHBOARD_LEAVE_CALENDAR_STYLES.approved);
-    });
-
-    return map;
-  }, [appliedLeaveDates, approvedLeaveDates]);
+  }, [mySchedule]);
 
   const currentShift = profile?.current_shift ? `${profile.current_shift.toUpperCase()} Shift` : "—";
   const licenseHealth = buildEmployeeLicenseHealth(profile, ((profile?.licenses || []) as LicenseWithExtras[]));
   const traineeMilestone = useMemo(() => extractTraineeMilestone((profile?.linked_training_record || null) as Record<string, unknown> | null), [profile?.linked_training_record]);
   const scheduledTraineeMilestone = useMemo(() => getScheduledTraineeMilestone(traineeMilestone), [traineeMilestone]);
-  const licenseTileAccent =
+  const licenseTone: "red" | "amber" | "green" | "slate" =
     licenseHealth.overallStatus === "expired"
-      ? "bg-red-100 dark:bg-red-900/40 text-red-600 dark:text-red-400"
+      ? "red"
       : licenseHealth.overallStatus === "warning"
-        ? "bg-amber-100 dark:bg-amber-900/40 text-amber-600 dark:text-amber-400"
-        : "bg-green-100 dark:bg-green-900/40 text-green-600 dark:text-green-400";
-  const licenseStatusBadgeClass =
-    licenseHealth.overallStatus === "expired"
-      ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400"
-      : licenseHealth.overallStatus === "warning"
-        ? "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400"
+        ? "amber"
         : licenseHealth.overallStatus === "valid"
-          ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400"
-          : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300";
-  const LicenseStatusIcon =
-    licenseHealth.overallStatus === "expired"
-      ? XCircle
-      : licenseHealth.overallStatus === "warning"
-        ? AlertTriangle
-        : licenseHealth.overallStatus === "valid"
-          ? CheckCircle
-          : Clock;
+          ? "green"
+          : "slate";
+  const licenseIconClass = {
+    red: "bg-red-100 text-red-600 dark:bg-red-900/40 dark:text-red-400",
+    amber: "bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400",
+    green: "bg-green-100 text-green-600 dark:bg-green-900/40 dark:text-green-400",
+    slate: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
+  }[licenseTone];
 
   const handleDismissBaBanner = () => {
     const today = format(new Date(), "yyyy-MM-dd");
     localStorage.setItem("ba-test-banner-dismissed", today);
     setIsBaBannerDismissed(true);
   };
+
+  const activeRatings = licenseHealth.ratings.filter((r) => r.isActive);
+
+  /** Days until the next birthday (0 = today), or null without a valid date of birth. */
+  const birthdayInDays = (() => {
+    const dob = parseProfileDate((profile as any)?.date_of_birth);
+    if (!dob) return null;
+    const todayStart = startOfDay(new Date());
+    let next = new Date(todayStart.getFullYear(), dob.getMonth(), dob.getDate());
+    if (isBefore(next, todayStart)) next = new Date(todayStart.getFullYear() + 1, dob.getMonth(), dob.getDate());
+    return differenceInCalendarDays(next, todayStart);
+  })();
+
+  /** Completed years since the date of joining, or null without one. */
+  const serviceYears = (() => {
+    const doj = parseProfileDate((profile as any)?.date_of_joining);
+    return doj ? Math.max(differenceInYears(new Date(), doj), 0) : null;
+  })();
+
+  const nextHolidayDuty = nextHoliday
+    ? nextHolidaySchedule.find((entry) => entry.duty_date === nextHoliday.holiday_date) ?? null
+    : null;
+
+  /**
+   * Whether the next holiday earns this employee a comp-off.  Only a closed
+   * holiday marked comp-off eligible can; the employee's duty that day then
+   * decides it, by the same rule the register credits comp-offs with — a
+   * working shift (a night off included) earns one, a day off (clear off,
+   * leave, training, not available) does not.
+   */
+  const nextHolidayCompOff = (() => {
+    if (!nextHoliday || nextHoliday.type !== "CH" || nextHoliday.comp_off_eligible === false) return null;
+    if (!employeeEmpId || nextHolidayScheduleLoading) return null;
+
+    if (!nextHolidayDuty) {
+      return {
+        Icon: Clock,
+        className: "border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300",
+        message: "Duty not out yet. Fingers crossed.",
+      };
+    }
+
+    const dutyName = nextHolidayDuty.duty_description || DUTY_DESCRIPTIONS[nextHolidayDuty.duty_code] || nextHolidayDuty.duty_code;
+    if (isCompOffEligibleDutyCode(nextHolidayDuty.duty_code)) {
+      return {
+        Icon: CheckCircle,
+        className: "border-green-200 bg-green-50 text-green-800 dark:border-green-900/60 dark:bg-green-900/20 dark:text-green-300",
+        message: "On duty this holiday, so you get a comp off. Hurrah!",
+      };
+    }
+
+    return {
+      Icon: AlertTriangle,
+      className: "border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/60 dark:bg-amber-900/20 dark:text-amber-300",
+      message: `${dutyName} that day, so no comp off for you. Alas.`,
+    };
+  })();
+  const firstExpiringCompOff = leaveBalance.expiringCompOffs[0];
+
+  /**
+   * The license board's chart: one bar per active rating plus medical and ELPA,
+   * soonest expiry on top.  A bar is the validity left on a one-year scale (or
+   * the longest item's, if longer).
+   */
+  const validityBars = (() => {
+    const items = [
+      ...activeRatings.map((rating) => ({
+        id: rating.id,
+        label: rating.label,
+        expiryDate: rating.expiryDate,
+        status: rating.status,
+        daysUntil: rating.daysUntil,
+        exempt: rating.exemptByAccS,
+      })),
+      ...licenseHealth.compliance.map((item) => ({
+        id: item.id,
+        label: item.label,
+        expiryDate: item.expiryDate,
+        status: item.status,
+        daysUntil: item.daysUntil,
+        exempt: false,
+      })),
+    ];
+
+    // Expired and soonest first; covered next; undated last.
+    const rank = (item: (typeof items)[number]) =>
+      item.exempt ? Number.MAX_SAFE_INTEGER - 1 : item.daysUntil ?? Number.MAX_SAFE_INTEGER;
+    items.sort((left, right) => rank(left) - rank(right));
+
+    const scale = Math.max(365, ...items.map((item) => (item.exempt ? 0 : item.daysUntil ?? 0)));
+    return { items, scale };
+  })();
+
+  const leaveDonuts = [
+    {
+      key: "cl",
+      label: "Casual Leave",
+      value: leaveBalance.casual.left,
+      total: leaveBalance.casual.total,
+      segments: [{ value: leaveBalance.casual.left, className: "stroke-blue-500" }],
+      legend: `${leaveBalance.casual.used} used`,
+      dot: "bg-blue-500",
+    },
+    {
+      key: "rh",
+      label: "Restricted Holiday",
+      value: leaveBalance.restricted.left,
+      total: leaveBalance.restricted.total,
+      segments: [{ value: leaveBalance.restricted.left, className: "stroke-purple-500" }],
+      legend: `${leaveBalance.restricted.used} used`,
+      dot: "bg-purple-500",
+    },
+    {
+      key: "co",
+      label: "Comp Off",
+      value: leaveBalance.compOff.available,
+      total: leaveBalance.compOff.earned,
+      segments: [
+        { value: leaveBalance.compOff.available, className: firstExpiringCompOff ? "stroke-amber-500" : "stroke-orange-500" },
+        { value: leaveBalance.compOff.expired, className: "stroke-red-400" },
+      ],
+      legend: `${leaveBalance.compOff.used} used${leaveBalance.compOff.expired ? ` · ${leaveBalance.compOff.expired} expired` : ""}`,
+      dot: firstExpiringCompOff ? "bg-amber-500" : "bg-orange-500",
+    },
+  ];
 
   return (
     <DashboardLayout role="employee">
@@ -570,9 +701,6 @@ export default function EmployeeDashboard() {
             </div>
           </Link>
         )}
-
-        {/* ─── Quick demo, until the employee hides it (below the alerts) ─── */}
-        <DemoWelcomeCard />
 
         {/* ─── Duty Overview Card ─── */}
         <div className="bg-white dark:bg-gray-900 rounded-xl p-4 md:p-6 shadow-sm border border-gray-200 dark:border-gray-700">
@@ -712,155 +840,315 @@ export default function EmployeeDashboard() {
 
         <OjtDashboardSummary />
 
-        <div className="bg-white dark:bg-gray-900 rounded-xl p-4 md:p-6 shadow-sm border border-gray-200 dark:border-gray-700">
-          <div className="flex items-center gap-3 mb-4 md:mb-6">
-            <div className="size-8 md:size-10 bg-slate-100 dark:bg-slate-800 rounded-full flex items-center justify-center">
-              <CalendarDays className="size-4 md:size-5 text-slate-600 dark:text-slate-300" />
-            </div>
-            <div>
-              <h2 className="text-lg md:text-xl font-semibold text-gray-900 dark:text-gray-100">Quick Actions</h2>
-            </div>
-          </div>
-
-          {/* Four tiles: two per row on mobile, a single row on desktop. */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 md:gap-4">
-            <Link
-              to="/employee/leave-dashboard"
-              className="block rounded-xl transition-transform hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
-            >
-            <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-3 md:p-4 h-full">
-              <div className="flex items-center justify-between mb-2 md:mb-3">
-                <div>
-                  <span className="text-sm md:text-[15px] font-semibold text-gray-900 dark:text-gray-100">Leave Overview</span>
-                  <div className="mt-0.5 text-[10px] md:text-xs text-gray-500 dark:text-gray-400">Apply for leave and leave summary</div>
+        {/* ─── Leave Balance: what is left of each type, at a glance ─── */}
+        <Board
+          to="/employee/leave-dashboard"
+          title="Leave Balance"
+          subtitle={`${currentYear} · days left of each type`}
+          icon={<FileText />}
+          iconClass="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400"
+        >
+          {leaveBalance.isLoading ? (
+            <div className="grid grid-cols-3 gap-3">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="flex flex-col items-center gap-2">
+                  <Skeleton className="size-[72px] rounded-full md:size-24" />
+                  <Skeleton className="h-3 w-16" />
                 </div>
-                <div className="size-6 md:size-8 bg-blue-100 dark:bg-blue-900/40 rounded-lg flex items-center justify-center">
-                  <FileText className="size-3 md:size-4 text-blue-600 dark:text-blue-400" />
-                </div>
+              ))}
+            </div>
+          ) : !employeeEmpId || !leaveBalance.hasRecord ? (
+            <p className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">
+              {!employeeEmpId
+                ? "Your profile has no employee ID yet, so balances cannot be matched."
+                : `No leave register entry for ${currentYear} yet.`}
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-3 gap-2 md:gap-4">
+                {leaveDonuts.map((donut) => (
+                  <div key={donut.key} className="flex flex-col items-center text-center">
+                    <DonutRing total={donut.total} segments={donut.segments} label={`${donut.label}: ${donut.value} of ${donut.total} left`}>
+                      <span className="text-lg font-bold leading-none text-gray-900 dark:text-gray-100 md:text-2xl">{donut.value}</span>
+                      <span className="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400 md:text-xs">of {donut.total}</span>
+                    </DonutRing>
+                    <div className="mt-2 flex items-center gap-1.5">
+                      <span className={cn("size-2 shrink-0 rounded-full", donut.dot)} />
+                      <span className="text-xs font-semibold text-gray-900 dark:text-gray-100 md:text-sm">
+                        <span className="md:hidden">{donut.key.toUpperCase()}</span>
+                        <span className="hidden md:inline">{donut.label}</span>
+                      </span>
+                    </div>
+                    <span className="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400 md:text-xs">{donut.legend}</span>
+                  </div>
+                ))}
               </div>
 
-            </div>
-            </Link>
+              <p className="mt-3 text-center text-[10px] leading-tight text-gray-400 dark:text-gray-500">
+                Leave balances are updated as per SAP approval.
+              </p>
 
-            <Link
-              to="/employee/licenses"
-              className="block rounded-xl transition-transform hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
-            >
-            <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-3 md:p-4 h-full">
-              <div className="flex items-center justify-between mb-2 md:mb-3">
-                <div>
-                  <span className="text-sm md:text-[15px] font-semibold text-gray-900 dark:text-gray-100">License Status</span>
-                  <div className="mt-0.5 text-[10px] md:text-xs text-gray-500 dark:text-gray-400">View license, rating, medical and ELPA data</div>
-                </div>
-                <div className={`size-6 md:size-8 rounded-lg flex items-center justify-center ${licenseTileAccent}`}>
-                  <Shield className="size-3 md:size-4" />
-                </div>
-              </div>
-              {(licenseHealth.expiredCount > 0 || licenseHealth.warningCount > 0) && (
-                <div className="text-[10px] md:text-xs text-gray-500 dark:text-gray-400">
-                  {licenseHealth.expiredCount > 0
-                    ? `${licenseHealth.expiredCount} expired item${licenseHealth.expiredCount > 1 ? "s" : ""}`
-                    : `${licenseHealth.warningCount} renewal due soon`}
+              {firstExpiringCompOff && (
+                <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-900/20">
+                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <p className="text-xs leading-snug text-amber-800 dark:text-amber-200 md:text-sm">
+                    <span className="font-semibold">
+                      {leaveBalance.expiringCompOffs.length} comp off{leaveBalance.expiringCompOffs.length > 1 ? "s" : ""} expiring within a month.
+                    </span>{" "}
+                    {firstExpiringCompOff.expiryDate
+                      ? `First expires ${format(parseISO(firstExpiringCompOff.expiryDate), "dd MMM yyyy")}`
+                      : "First expires soon"}
+                    {firstExpiringCompOff.daysRemaining != null
+                      ? ` (${firstExpiringCompOff.daysRemaining} day${firstExpiringCompOff.daysRemaining === 1 ? "" : "s"} left)`
+                      : ""}
+                    .
+                  </p>
                 </div>
               )}
-            </div>
-            </Link>
+            </>
+          )}
+        </Board>
 
-            <Link
-              to="/employee/comp-off"
-              className="block rounded-xl transition-transform hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-orange-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
-            >
-            <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-3 md:p-4 h-full">
-              <div className="flex items-center justify-between mb-2 md:mb-3">
-                <div>
-                  <span className="text-sm md:text-[15px] font-semibold text-gray-900 dark:text-gray-100">Comp Off</span>
-                  <div className="mt-0.5 text-[10px] md:text-xs text-gray-500 dark:text-gray-400">Check balance and expiry status</div>
-                </div>
-                <div className="size-6 md:size-8 bg-orange-100 dark:bg-orange-900/40 rounded-lg flex items-center justify-center">
-                  <Clock className="size-3 md:size-4 text-orange-600 dark:text-orange-400" />
-                </div>
-              </div>
-              <div className="text-xl md:text-2xl font-bold text-gray-900 dark:text-gray-100 mb-1">{compOff ? compOff.balance : ""}</div>
-            </div>
-            </Link>
-
-            {nightAllocationEnabled && (
-              <Link
-                to="/night-allocation?portal=employee"
-                className="block rounded-xl transition-transform hover:-translate-y-0.5 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2 dark:focus:ring-offset-gray-900"
-              >
-              <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl p-3 md:p-4 h-full">
-                <div className="flex items-center justify-between mb-2 md:mb-3">
-                  <div>
-                    <span className="text-sm md:text-[15px] font-semibold text-gray-900 dark:text-gray-100">Night Channels</span>
-                    <div className="mt-0.5 text-[10px] md:text-xs text-gray-500 dark:text-gray-400">Tonight's positions, halves and handovers</div>
-                  </div>
-                  <div className="size-6 md:size-8 bg-indigo-100 dark:bg-indigo-900/40 rounded-lg flex items-center justify-center">
-                    <Moon className="size-3 md:size-4 text-indigo-600 dark:text-indigo-400" />
-                  </div>
-                </div>
-              </div>
-              </Link>
+        {/* ─── Leave This Month + License ─── */}
+        <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
+          <Board
+            to="/employee/leave-dashboard"
+            title="Leave This Month"
+            subtitle={format(now, "MMMM yyyy")}
+            icon={<CalendarDays />}
+            iconClass="bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-400"
+            extra={
+              <span className="text-right">
+                <span className="text-xl font-bold leading-none text-gray-900 dark:text-gray-100 md:text-2xl">{leaveThisMonth.totalDays}</span>
+                <span className="ml-1 text-xs text-gray-500 dark:text-gray-400">day{leaveThisMonth.totalDays === 1 ? "" : "s"}</span>
+              </span>
+            }
+          >
+            {leaveThisMonth.items.length === 0 ? (
+              <p className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">No approved leave this month.</p>
+            ) : (
+              <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+                {leaveThisMonth.items.slice(0, 4).map((item) => {
+                  const startDate = parseISO(item.start);
+                  const endDate = parseISO(item.end);
+                  const isPast = isBefore(endDate, parseISO(today));
+                  return (
+                    <li key={item.key} className="flex items-center gap-3 py-2.5">
+                      <div className="flex size-10 shrink-0 flex-col items-center justify-center rounded-lg bg-emerald-50 leading-none text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+                        <span className="text-sm font-bold">{format(startDate, "d")}</span>
+                        <span className="mt-0.5 text-[9px] font-semibold uppercase">{format(startDate, "MMM")}</span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-gray-900 dark:text-gray-100">{item.type}</div>
+                        <div className="text-[11px] text-gray-500 dark:text-gray-400 md:text-xs">
+                          {item.start === item.end
+                            ? format(startDate, "EEE, dd MMM")
+                            : `${format(startDate, "dd MMM")} – ${format(endDate, "dd MMM")}`}
+                          {isPast ? " · taken" : ""}
+                        </div>
+                      </div>
+                      <Pill tone="green">{item.days}d</Pill>
+                    </li>
+                  );
+                })}
+                {leaveThisMonth.items.length > 4 && (
+                  <li className="pt-2 text-xs text-gray-500 dark:text-gray-400">+{leaveThisMonth.items.length - 4} more</li>
+                )}
+              </ul>
             )}
-          </div>
+          </Board>
+
+          <Board
+            to="/employee/licenses"
+            title="License & Proficiency"
+            subtitle={[
+              licenseHealth.licenseNumber || (profile?.profile_details as any)?.atc_license_number,
+              licenseHealth.highestRating || (profile as any)?.highest_rating,
+            ].filter(Boolean).join(" · ") || "Your ratings and validity"}
+            icon={<Shield />}
+            iconClass={licenseIconClass}
+            extra={
+              <Pill tone={licenseTone}>
+                {licenseHealth.overallStatus === "info" ? "No data" : licenseHealth.overallStatus.toUpperCase()}
+              </Pill>
+            }
+          >
+            {validityBars.items.length === 0 ? (
+              <p className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">No active ratings on record.</p>
+            ) : (
+              <div>
+                <ul className="space-y-3">
+                  {validityBars.items.map((item) => {
+                    const expired = !item.exempt && item.daysUntil !== null && item.daysUntil < 0;
+                    const undated = !item.exempt && item.daysUntil === null;
+                    const width = item.exempt || expired
+                      ? 100
+                      : undated
+                        ? 0
+                        : Math.max(3, ((item.daysUntil ?? 0) / validityBars.scale) * 100);
+                    const barClass = item.exempt
+                      ? "bg-green-200 dark:bg-green-900/60"
+                      : expired
+                        ? "bg-red-400 dark:bg-red-500/70"
+                        : item.status === "warning"
+                          ? "bg-amber-500"
+                          : "bg-green-500";
+                    const valueClass = expired
+                      ? "text-red-600 dark:text-red-400"
+                      : item.status === "warning"
+                        ? "text-amber-600 dark:text-amber-400"
+                        : item.exempt || item.status === "valid"
+                          ? "text-green-600 dark:text-green-400"
+                          : "text-gray-500 dark:text-gray-400";
+                    const value = item.exempt
+                      ? "Covered"
+                      : undated
+                        ? "No date"
+                        : expired
+                          ? "Expired"
+                          : `${item.daysUntil}d left`;
+
+                    return (
+                      <li key={item.id}>
+                        <div className="flex items-baseline justify-between gap-3 text-xs">
+                          <span className="truncate font-medium text-gray-900 dark:text-gray-100">{item.label}</span>
+                          <span className="shrink-0">
+                            <span className={cn("font-semibold", valueClass)}>{value}</span>
+                            {item.expiryDate && !item.exempt ? (
+                              <span className="ml-1.5 text-[10px] text-gray-400 dark:text-gray-500">
+                                {format(new Date(item.expiryDate), "dd MMM yy")}
+                              </span>
+                            ) : null}
+                          </span>
+                        </div>
+                        <div
+                          className={cn(
+                            "mt-1.5 h-2 overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800",
+                            undated && "border border-dashed border-gray-300 bg-transparent dark:border-gray-600",
+                          )}
+                          role="img"
+                          aria-label={`${item.label}: ${value}`}
+                        >
+                          <div className={cn("h-full rounded-full transition-[width] duration-500", barClass)} style={{ width: `${width}%` }} />
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+          </Board>
         </div>
 
-        {/* ─── Bottom Two-Column Grid ─── */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
+        {/* ─── At a glance: pending requests, next holiday, duties this month ─── */}
+        <div className={cn("grid grid-cols-1 gap-4 md:gap-6", pendingLeaveRequests.length > 0 ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
+          {pendingLeaveRequests.length > 0 && (
+            <Board
+              to="/employee/leave-history"
+              title="Pending Requests"
+              subtitle="Awaiting approval"
+              icon={<Clock />}
+              iconClass="bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400"
+              extra={<span className="text-xl font-bold text-gray-900 dark:text-gray-100 md:text-2xl">{pendingLeaveRequests.length}</span>}
+            >
+              <ul className="space-y-1">
+                  {pendingLeaveRequests.slice(0, 2).map((request) => (
+                    <li key={request.id} className="flex items-center justify-between gap-2 text-xs">
+                      <span className="truncate text-gray-700 dark:text-gray-300">
+                        {getLeaveTypeLabel(request.leave_type)} · {format(parseISO(request.start_date), "dd MMM")}
+                      </span>
+                      <Pill tone="amber">{request.status === "Pending WSO" ? "WSO" : "Supervisor"}</Pill>
+                    </li>
+                  ))}
+                </ul>
+            </Board>
+          )}
 
-          {/* ─── Upcoming Schedule ─── */}
-          <div className="bg-white dark:bg-gray-900 rounded-xl p-4 md:p-6 shadow-sm border border-gray-200 dark:border-gray-700">
-            <div className="flex items-center justify-between mb-4">
-              <div className="flex items-center gap-3">
-                <div className="size-8 md:size-10 bg-purple-100 dark:bg-purple-900/40 rounded-full flex items-center justify-center">
-                  <Calendar className="size-4 md:size-5 text-purple-600 dark:text-purple-400" />
+          <Board
+            to="/employee/holidays"
+            title="Next Holiday"
+            subtitle={
+              nextHoliday
+                ? `${nextHoliday.name} · ${format(new Date(nextHoliday.holiday_date), "EEE, dd MMM")}`
+                : "No upcoming holidays"
+            }
+            icon={<CalendarDays />}
+            iconClass="bg-teal-100 text-teal-600 dark:bg-teal-900/40 dark:text-teal-400"
+            extra={
+              nextHoliday ? (
+                <span className="text-right">
+                  <span className="text-xl font-bold leading-none text-gray-900 dark:text-gray-100 md:text-2xl">
+                    {nextHoliday.daysUntil === 0 ? "Today" : nextHoliday.daysUntil}
+                  </span>
+                  {nextHoliday.daysUntil > 0 ? <span className="ml-1 text-xs text-gray-500 dark:text-gray-400">days</span> : null}
+                </span>
+              ) : null
+            }
+          >
+            {nextHoliday ? (
+              <>
+                <div className="flex flex-wrap gap-1.5">
+                  <Pill tone={nextHoliday.type === "CH" ? "lime" : "green"}>{HOLIDAY_TYPE_LABELS[nextHoliday.type] ?? nextHoliday.type}</Pill>
+                  {nextHolidayDuty ? (
+                    <Pill tone="slate">{nextHolidayDuty.duty_description || DUTY_DESCRIPTIONS[nextHolidayDuty.duty_code] || nextHolidayDuty.duty_code}</Pill>
+                  ) : null}
                 </div>
-                <div>
-                  <h3 className="font-semibold text-gray-900 dark:text-gray-100 text-sm md:text-base">Upcoming Schedule</h3>
-                </div>
-              </div>
-              <Link to="/employee/schedule" title="View Duty Schedule">
-                <div className="size-8 md:size-10 bg-blue-100 dark:bg-blue-900/40 rounded-full flex items-center justify-center hover:bg-blue-200 dark:hover:bg-blue-800/50 transition-colors cursor-pointer">
-                  <CalendarDays className="size-4 md:size-5 text-blue-600 dark:text-blue-400" />
-                </div>
-              </Link>
-            </div>
-
-            <div className="space-y-2 md:space-y-3">
-              {mySchedule.length > 0 ? mySchedule.map((duty, idx) => (
-                <div key={duty.id} className={`flex items-start justify-between gap-3 py-2 md:py-3 ${idx < mySchedule.length - 1 ? 'border-b border-gray-100 dark:border-gray-800' : ''}`}>
-                  <div className="min-w-0">
-                    <div className="text-sm font-medium text-gray-900 dark:text-gray-100">{format(parseISO(duty.duty_date), "MMM d, EEE")}</div>
-                    <div className="text-xs md:text-sm text-gray-600 dark:text-gray-400 break-words whitespace-normal leading-snug">
-                      {duty.duty_description || DUTY_DESCRIPTIONS[duty.duty_code] || duty.duty_code}
-                    </div>
+                {nextHolidayCompOff ? (
+                  <div className={cn("mt-2.5 flex items-start gap-2 rounded-lg border px-2.5 py-2 text-[11px] leading-snug md:text-xs", nextHolidayCompOff.className)}>
+                    <nextHolidayCompOff.Icon className="mt-px size-3.5 shrink-0" />
+                    <p>{nextHolidayCompOff.message}</p>
                   </div>
-                  <span className={`shrink-0 w-16 px-2 md:px-3 py-1 text-xs font-medium rounded text-center ${getDutyBadgeColor(duty.duty_code)}`}>
-                    {duty.duty_code}
+                ) : null}
+              </>
+            ) : null}
+          </Board>
+
+          <Board
+            to="/employee/schedule"
+            title="Upcoming Duties"
+            subtitle="Next 7 days"
+            icon={<Calendar />}
+            iconClass="bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400"
+          >
+            <div className="grid grid-cols-7 gap-1">
+              {upcomingDuties.map((day) => (
+                <div
+                  key={day.iso}
+                  title={day.duty ? `${format(day.date, "EEE, dd MMM")}: ${day.description}` : `${format(day.date, "EEE, dd MMM")}: not published`}
+                  className={cn(
+                    "flex min-w-0 flex-col items-center rounded-lg px-0.5 py-1.5",
+                    day.isToday ? "bg-blue-50 ring-1 ring-blue-200 dark:bg-blue-900/20 dark:ring-blue-800" : "",
+                  )}
+                >
+                  <span className={cn("text-[10px] font-medium uppercase", day.isToday ? "text-blue-600 dark:text-blue-400" : "text-gray-500 dark:text-gray-400")}>
+                    {day.isToday ? "Today" : format(day.date, "EEE")}
+                  </span>
+                  <span className="text-sm font-semibold leading-5 text-gray-900 dark:text-gray-100">{format(day.date, "d")}</span>
+                  <span
+                    className={cn(
+                      "mt-1 w-full truncate rounded px-0.5 py-0.5 text-center text-[10px] font-bold leading-none",
+                      day.duty ? getDutyBadgeColor(day.duty.duty_code) : "bg-gray-50 text-gray-400 dark:bg-gray-800 dark:text-gray-500",
+                    )}
+                  >
+                    {day.duty ? day.duty.duty_code : "—"}
                   </span>
                 </div>
-              )) : dutyOverviewLoading ? (
-                <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-4">Loading…</p>
-              ) : (
-                <p className="text-sm text-gray-500 dark:text-gray-400 text-center py-4">No schedule data yet. Fetch from Settings.</p>
-              )}
+              ))}
             </div>
-          </div>
+          </Board>
+        </div>
 
-          {/* ─── Profile & Ratings ─── */}
-          <div className="bg-white dark:bg-gray-900 rounded-xl p-4 md:p-6 shadow-sm border border-gray-200 dark:border-gray-700">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="size-8 md:size-10 bg-green-100 dark:bg-green-900/40 rounded-full flex items-center justify-center">
-                <Users className="size-4 md:size-5 text-green-600 dark:text-green-400" />
-              </div>
-              <div>
-                <h3 className="font-semibold text-gray-900 dark:text-gray-100 text-sm md:text-base">Profile & Ratings</h3>
-                <p className="text-xs md:text-sm text-gray-600 dark:text-gray-400">Your profile snapshot and license validity</p>
-              </div>
-            </div>
-
-            {/* Profile rows with icons */}
-            <div className="space-y-3 md:space-y-4 mb-4 md:mb-6">
+        {/* ─── Profile ─── */}
+        <div>
+          <Board
+            to="/employee/profile"
+            title="Profile"
+            subtitle="Your profile snapshot"
+            icon={<Users />}
+            iconClass="bg-green-100 text-green-600 dark:bg-green-900/40 dark:text-green-400"
+          >
+            {/* Profile rows with icons: one column on phones, two from md up */}
+            <div className="grid grid-cols-1 md:grid-cols-2 md:gap-x-10 [&>div]:border-b [&>div]:border-gray-100 dark:[&>div]:border-gray-800 [&>div:last-child]:border-b-0">
               <div className="flex items-center justify-between py-2">
                 <div className="flex items-center gap-2 text-xs md:text-sm text-gray-700 dark:text-gray-300">
                   <Hash className="size-3 md:size-4 text-green-600 dark:text-green-400" />
@@ -875,6 +1163,34 @@ export default function EmployeeDashboard() {
                   <span>Designation</span>
                 </div>
                 <span className="text-xs md:text-sm font-medium text-gray-900 dark:text-gray-100">{profile?.designation || '—'}</span>
+              </div>
+
+              <div className="flex items-center justify-between py-2">
+                <div className="flex items-center gap-2 text-xs md:text-sm text-gray-700 dark:text-gray-300">
+                  <Cake className="size-3 md:size-4 text-green-600 dark:text-green-400" />
+                  <span>Birthday</span>
+                </div>
+                <span className="text-xs md:text-sm font-medium text-gray-900 dark:text-gray-100">
+                  {formatProfileDate((profile as any)?.date_of_birth)}
+                  {birthdayInDays !== null && birthdayInDays <= 7 ? (
+                    <span className="ml-1.5 rounded-full bg-pink-100 px-1.5 py-0.5 text-[10px] font-semibold text-pink-700 dark:bg-pink-900/30 dark:text-pink-300">
+                      {birthdayInDays === 0 ? "Today!" : `in ${birthdayInDays}d`}
+                    </span>
+                  ) : null}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between py-2">
+                <div className="flex items-center gap-2 text-xs md:text-sm text-gray-700 dark:text-gray-300">
+                  <Briefcase className="size-3 md:size-4 text-green-600 dark:text-green-400" />
+                  <span>Date of Joining</span>
+                </div>
+                <span className="text-xs md:text-sm font-medium text-gray-900 dark:text-gray-100">
+                  {formatProfileDate((profile as any)?.date_of_joining)}
+                  {serviceYears !== null ? (
+                    <span className="ml-1 text-gray-500 dark:text-gray-400">· {serviceYears} yr{serviceYears === 1 ? "" : "s"}</span>
+                  ) : null}
+                </span>
               </div>
 
               <div className="flex items-center justify-between py-2">
@@ -921,228 +1237,138 @@ export default function EmployeeDashboard() {
                 </div>
               )}
             </div>
-
-            {/* Licenses & Ratings */}
-            <div className="border-t border-gray-200 dark:border-gray-700 pt-4">
-              <div className="text-xs md:text-sm font-semibold text-gray-900 dark:text-gray-100 mb-3">LICENSES & RATINGS</div>
-              {/* Key license meta */}
-              <div className="grid grid-cols-1 gap-2 mb-4 md:grid-cols-3">
-                <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 px-3 py-2">
-                  <p className="text-[10px] uppercase tracking-wide text-gray-500 dark:text-gray-400">License No</p>
-                  <p className="text-xs font-medium text-gray-900 dark:text-gray-100 truncate">
-                    {(profile?.linked_training_record as any)?.license_number ||
-                      (profile?.profile_details as any)?.atc_license_number || '—'}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 px-3 py-2">
-                  <p className="text-[10px] uppercase tracking-wide text-gray-500 dark:text-gray-400">ICAO ELPA Level</p>
-                  <p className="text-xs font-medium text-gray-900 dark:text-gray-100">
-                    {(profile?.linked_training_record as any)?.elpa_level
-                      ? `Level ${(profile.linked_training_record as any).elpa_level}`
-                      : '—'}
-                  </p>
-                </div>
-                <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/50 px-3 py-2">
-                  <p className="text-[10px] uppercase tracking-wide text-gray-500 dark:text-gray-400">Highest Rating</p>
-                  <p className="text-xs font-medium text-gray-900 dark:text-gray-100">
-                    {(profile as any)?.highest_rating || '—'}
-                  </p>
-                </div>
-              </div>
-
-              <div className="mb-4 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/40 p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="text-[10px] uppercase tracking-wide text-gray-500 dark:text-gray-400">License Status</p>
-                    <p className="mt-1 text-sm font-semibold text-gray-900 dark:text-gray-100">{licenseHealth.overallLabel}</p>
-                    <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">{licenseHealth.summary}</p>
-                  </div>
-                  <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium ${licenseStatusBadgeClass}`}>
-                    <LicenseStatusIcon className="size-3" />
-                    {licenseHealth.overallStatus.toUpperCase()}
-                  </span>
-                </div>
-                <div className="mt-3 flex flex-wrap gap-2 text-[11px] text-gray-600 dark:text-gray-300">
-                  <span className="rounded-full bg-white px-2.5 py-1 dark:bg-gray-900">
-                    Expired: {licenseHealth.expiredCount}
-                  </span>
-                  <span className="rounded-full bg-white px-2.5 py-1 dark:bg-gray-900">
-                    Due Soon: {licenseHealth.warningCount}
-                  </span>
-                  <span className="rounded-full bg-white px-2.5 py-1 dark:bg-gray-900">
-                    Next Review: {licenseHealth.nextExpiry?.expiryDate ? format(new Date(licenseHealth.nextExpiry.expiryDate), 'dd MMM yyyy') : 'Not available'}
-                  </span>
-                </div>
-              </div>
-
-              {(() => {
-                const activeRatings = licenseHealth.ratings.filter((r) => r.isActive);
-                if (activeRatings.length === 0) {
-                  return (
-                    <div className="bg-gray-50 dark:bg-gray-800/40 rounded-lg p-4 text-center border border-gray-200 dark:border-gray-700">
-                      <Shield className="size-8 mx-auto mb-2 text-gray-300 dark:text-gray-600" />
-                      <p className="text-xs md:text-sm text-gray-500 dark:text-gray-400">No active ratings on record</p>
-                      <Link to="/employee/licenses" className="mt-2 inline-block text-xs text-green-600 dark:text-green-400 font-medium hover:underline">
-                        View license details →
-                      </Link>
-                    </div>
-                  );
-                }
-                return (
-                  <div className="space-y-2">
-                    {activeRatings.slice(0, 4).map((lic) => {
-                      const expiry = lic.expiryDate ? new Date(lic.expiryDate) : null;
-                      const daysLeft = expiry ? differenceInDays(expiry, new Date()) : null;
-                      let statusColor = 'bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400';
-                      let StatusIcon = CheckCircle;
-                      let statusLabel = 'Valid';
-                      if (lic.status === 'expired' || (daysLeft !== null && daysLeft < 0)) {
-                        statusColor = 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400';
-                        StatusIcon = XCircle;
-                        statusLabel = 'Expired';
-                      } else if (lic.status === 'warning' || (daysLeft !== null && daysLeft <= 30)) {
-                        statusColor = 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400';
-                        StatusIcon = AlertTriangle;
-                        statusLabel = `${daysLeft ?? 0}d left`;
-                      }
-                      return (
-                        <div key={lic.id} className="flex items-center justify-between rounded-lg border border-gray-200 dark:border-gray-700 px-3 py-2">
-                          <div className="flex items-center gap-2">
-                            <Shield className="size-4 text-green-600 dark:text-green-400" />
-                            <div>
-                              <p className="font-medium text-sm text-gray-900 dark:text-gray-100">{lic.label}</p>
-                              <p className="text-xs text-gray-500 dark:text-gray-400">
-                                {expiry ? `Prof valid upto ${format(expiry, 'dd MMM yyyy')}` : 'No proficiency or endorsement date'}
-                              </p>
-                            </div>
-                          </div>
-                          <span className={`inline-flex items-center gap-1 text-xs font-medium px-2 py-0.5 rounded-full ${statusColor}`}>
-                            <StatusIcon className="size-3" />
-                            {statusLabel}
-                          </span>
-                        </div>
-                      );
-                    })}
-                  </div>
-                );
-              })()}
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white dark:bg-gray-900 rounded-xl p-3 md:p-6 shadow-sm border border-gray-200 dark:border-gray-700">
-          {/* Header: stacked on mobile, side-by-side on desktop */}
-          <div className="flex flex-col gap-3 mb-4 md:flex-row md:items-center md:justify-between">
-            <div className="min-w-0">
-              <h3 className="font-semibold text-gray-900 dark:text-gray-100 text-sm md:text-base">Leave Calendar</h3>
-              <p className="text-[11px] md:text-sm text-gray-600 dark:text-gray-400 leading-snug">Applied requests vs approved leave from schedule</p>
-            </div>
-            <div className="flex items-center justify-between gap-1.5 md:gap-2">
-              <button
-                type="button"
-                onClick={() => setCurrentMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() - 1, 1))}
-                className="inline-flex h-7 w-7 md:h-8 md:w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                aria-label="Previous month"
-              >
-                <ChevronLeft className="h-3.5 w-3.5 md:h-4 md:w-4" />
-              </button>
-              <div className="min-w-[90px] md:min-w-[130px] text-center text-xs font-semibold text-slate-700 dark:text-slate-200 md:text-sm">
-                {format(currentMonthDate, "MMM yyyy")}
-              </div>
-              <button
-                type="button"
-                onClick={() => setCurrentMonthDate((prev) => new Date(prev.getFullYear(), prev.getMonth() + 1, 1))}
-                className="inline-flex h-7 w-7 md:h-8 md:w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
-                aria-label="Next month"
-              >
-                <ChevronRight className="h-3.5 w-3.5 md:h-4 md:w-4" />
-              </button>
-              <Link to="/employee/leave-dashboard" className="ml-auto md:ml-2 text-[11px] md:text-sm font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap">
-                View all →
-              </Link>
-            </div>
-          </div>
-
-          {!employeeEmpId ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-300">
-              Your profile does not have an employee ID yet, so approved leave cannot be matched from schedule.
-            </div>
-          ) : (
-            <div className="space-y-3 md:space-y-4">
-              <div className="flex flex-wrap items-center gap-2 md:gap-3 text-[10px] md:text-xs text-slate-600 dark:text-slate-300">
-                <span className="inline-flex items-center gap-1 md:gap-1.5 rounded-full bg-amber-50 px-2 md:px-3 py-0.5 md:py-1 font-medium text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/30 dark:text-amber-300 dark:ring-amber-900/50">
-                  <span className="inline-flex rounded-sm bg-amber-200 px-1 md:px-1.5 py-0.5 text-[8px] md:text-[9px] font-bold uppercase tracking-wide text-amber-900 dark:bg-amber-900/70 dark:text-amber-100">REQ</span>
-                  <span className="hidden sm:inline">Applied requests:</span><span className="sm:hidden">Applied:</span> {appliedLeaveDates.size}
-                </span>
-                <span className="inline-flex items-center gap-1 md:gap-1.5 rounded-full bg-emerald-50 px-2 md:px-3 py-0.5 md:py-1 font-medium text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300 dark:ring-emerald-900/50">
-                  <span className="inline-flex rounded-sm bg-emerald-200 px-1 md:px-1.5 py-0.5 text-[8px] md:text-[9px] font-bold uppercase tracking-wide text-emerald-900 dark:bg-emerald-900/70 dark:text-emerald-100">APR</span>
-                  <span className="hidden sm:inline">Approved in schedule:</span><span className="sm:hidden">Approved:</span> {approvedLeaveDates.size}
-                </span>
-              </div>
-
-              <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800">
-                <div className="grid grid-cols-7 gap-px bg-slate-200/70 dark:bg-slate-800/80 text-[9px] md:text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
-                  {[
-                    { short: "S", full: "Sun" },
-                    { short: "M", full: "Mon" },
-                    { short: "T", full: "Tue" },
-                    { short: "W", full: "Wed" },
-                    { short: "T", full: "Thu" },
-                    { short: "F", full: "Fri" },
-                    { short: "S", full: "Sat" },
-                  ].map((day, i) => (
-                    <div key={i} className="bg-slate-100/90 px-0.5 md:px-1 py-1.5 md:py-2 text-center dark:bg-slate-900/80">
-                      <span className="sm:hidden">{day.short}</span>
-                      <span className="hidden sm:inline">{day.full}</span>
-                    </div>
-                  ))}
-                </div>
-                <div className="grid grid-cols-7 gap-px bg-slate-200/70 dark:bg-slate-800/80">
-                  {dashboardCalendarCells.map((cell, idx) => {
-                    const leaveStyle = cell.iso ? dashboardLeaveCalendar.get(cell.iso) : undefined;
-                    const todayIso = format(new Date(), "yyyy-MM-dd");
-                    const isTodayCell = cell.iso === todayIso;
-
-                    return (
-                      <div
-                        key={`${cell.iso || 'pad'}-${idx}`}
-                        className={`min-h-[40px] md:min-h-[88px] bg-white p-1 md:p-2 dark:bg-gray-900 ${!cell.day ? 'bg-slate-50/80 dark:bg-slate-950/60' : ''}`}
-                      >
-                        {cell.day ? (
-                          <div className="flex h-full flex-col">
-                            <div className={`text-[10px] md:text-xs font-semibold ${isTodayCell ? 'text-blue-600 dark:text-blue-400' : 'text-slate-600 dark:text-slate-300'}`}>
-                              {isTodayCell ? (
-                                <span className="inline-flex h-4 w-4 md:h-5 md:w-5 items-center justify-center rounded-full bg-blue-600 text-[9px] md:text-[11px] font-bold text-white dark:bg-blue-500">
-                                  {cell.day}
-                                </span>
-                              ) : (
-                                cell.day
-                              )}
-                            </div>
-                            {leaveStyle && (
-                              <div className={`mt-0.5 md:mt-1 flex flex-1 items-end rounded-md px-0.5 md:px-1.5 py-0.5 md:py-1 ${leaveStyle.cellClass}`}>
-                                {/* Mobile: compact dot indicator; Desktop: full badge */}
-                                <span className={`hidden md:inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide ${leaveStyle.badgeClass}`}>
-                                  {leaveStyle.label}
-                                  {leaveStyle.label === "LEAVE" ? <CheckCircle className="h-3 w-3" /> : null}
-                                </span>
-                                <span className={`md:hidden inline-flex items-center justify-center rounded-sm px-1 py-px text-[7px] font-bold uppercase leading-none ${leaveStyle.badgeClass}`}>
-                                  {leaveStyle.label === "LEAVE" ? "✓" : leaveStyle.label.charAt(0)}
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
+          </Board>
         </div>
       </div>
 
     </DashboardLayout>
+  );
+}
+
+const PILL_TONES = {
+  green: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
+  amber: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400",
+  red: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
+  blue: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
+  yellow: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400",
+  orange: "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400",
+  lime: "bg-lime-100 text-lime-700 dark:bg-lime-900/30 dark:text-lime-400",
+  slate: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
+} as const;
+
+type PillTone = keyof typeof PILL_TONES;
+
+/** The dashboard's small rounded status pill. */
+function Pill({ tone, children }: { tone: PillTone; children: React.ReactNode }) {
+  return (
+    <span className={cn("inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium", PILL_TONES[tone])}>
+      {children}
+    </span>
+  );
+}
+
+/**
+ * One dashboard board: the app's white rounded card with a small icon header.
+ * With `to`, the whole board is a link to its page.  Every board shares this
+ * shell so their padding, header and type sizes stay identical, mobile and up.
+ */
+function Board({
+  title,
+  subtitle,
+  icon,
+  iconClass,
+  to,
+  extra,
+  children,
+}: {
+  title: React.ReactNode;
+  subtitle?: React.ReactNode;
+  icon: React.ReactNode;
+  iconClass: string;
+  to?: string;
+  extra?: React.ReactNode;
+  children?: React.ReactNode;
+}) {
+  const body = (
+    <div
+      className={cn(
+        "h-full rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-900 md:p-5",
+        to && "transition-all duration-200 group-hover:border-gray-300 group-hover:shadow-md dark:group-hover:border-gray-600",
+      )}
+    >
+      <div className={cn("flex items-center justify-between gap-3", children ? "mb-3 md:mb-4" : "")}>
+        <div className="flex min-w-0 items-center gap-2.5">
+          <div className={cn("flex size-8 shrink-0 items-center justify-center rounded-full [&_svg]:size-4", iconClass)}>{icon}</div>
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-semibold text-gray-900 dark:text-gray-100 md:text-base">{title}</h2>
+            {subtitle ? <p className="truncate text-[11px] text-gray-500 dark:text-gray-400 md:text-xs">{subtitle}</p> : null}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          {extra}
+          {to ? (
+            <ChevronRight className="size-4 text-gray-400 transition-transform group-hover:translate-x-0.5 dark:text-gray-500" />
+          ) : null}
+        </div>
+      </div>
+      {children}
+    </div>
+  );
+
+  if (!to) return body;
+  return (
+    <Link
+      to={to}
+      className="group block h-full rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-950"
+    >
+      {body}
+    </Link>
+  );
+}
+
+/**
+ * A donut ring: coloured segments laid end to end over a grey track, with the
+ * figure in the middle.  The circle's circumference is 100, so a segment's
+ * dash length is simply its share of the total in percent.
+ */
+function DonutRing({
+  total,
+  segments,
+  label,
+  children,
+}: {
+  total: number;
+  segments: { value: number; className: string }[];
+  label: string;
+  children: React.ReactNode;
+}) {
+  let offset = 0;
+  return (
+    <div className="relative size-[72px] md:size-24" role="img" aria-label={label}>
+      <svg viewBox="0 0 36 36" className="size-full -rotate-90">
+        <circle cx="18" cy="18" r="15.915" fill="none" strokeWidth="3.5" className="stroke-gray-100 dark:stroke-gray-800" />
+        {total > 0 &&
+          segments.map((segment, index) => {
+            const share = Math.max(0, Math.min(100, (segment.value / total) * 100));
+            const circle = share > 0 ? (
+              <circle
+                key={index}
+                cx="18"
+                cy="18"
+                r="15.915"
+                fill="none"
+                strokeWidth="3.5"
+                strokeLinecap={share >= 100 ? "butt" : "round"}
+                strokeDasharray={`${share} ${100 - share}`}
+                strokeDashoffset={-offset}
+                className={cn("transition-[stroke-dasharray] duration-500", segment.className)}
+              />
+            ) : null;
+            offset += share;
+            return circle;
+          })}
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center">{children}</div>
+    </div>
   );
 }

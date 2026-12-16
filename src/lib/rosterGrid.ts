@@ -380,6 +380,11 @@ function orderIndex(order: string[], row: { label: string; units: string[] }) {
 export interface GridCell {
   people: RosterPerson[];
   rowSpan: number;
+  /**
+   * 2 when a Tower & Support position only has a 1st-half controller: the cell
+   * takes the empty 2nd-half box too, so the row reads as one box.
+   */
+  colSpan?: number;
   covered: boolean;
   /** Sectors a spanning cell works, e.g. ["UBN","UKE"]. Set only when rowSpan > 1. */
   covers?: string[];
@@ -430,6 +435,17 @@ export interface RosterGridModel {
   total: number;
 }
 
+/**
+ * The rows a merged cell covers.  The scraper joins them with "+", and a row's
+ * own label can contain "&" ("OCC(S)&OCC(N)"), so only "+" separates rows.
+ */
+function coveredRows(label: string) {
+  return normalize(label)
+    .split("+")
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
 function splitUnits(label: string) {
   return normalize(label)
     .split(/[+&]|\s\/\s/)
@@ -459,7 +475,7 @@ function applyBandSpans(
     if (anchorIndex === -1) return;
 
     const indices = covers.map((unit) =>
-      rows.findIndex((row) => row.units.length === 1 && row.units[0] === unit),
+      rows.findIndex((row) => row.key === unit),
     );
     if (indices.some((index) => index === -1)) return;
 
@@ -535,6 +551,54 @@ function annotateCrossPostings(sections: GridSection[]) {
             .filter((other) => other !== where),
         ),
       ];
+    });
+  });
+}
+
+/**
+ * Tower & Support on a split roster: a position given only for the 1st half is
+ * shown as one box across both halves rather than beside an empty 2nd-half box.
+ * Positions with both halves keep two boxes.
+ */
+function mergeEmptySecondHalves(rows: GridRow[], columns: GridColumn[]) {
+  columns.forEach((column, index) => {
+    if (column.half !== "1st" || column.covering) return;
+    const next = columns[index + 1];
+    if (!next || next.group !== column.group || next.half !== "2nd" || next.covering) return;
+
+    rows.forEach((row) => {
+      const first = row.cells[index];
+      const second = row.cells[index + 1];
+      if (first.covered || second.covered) return;
+      if (first.rowSpan > 1 || second.rowSpan > 1) return;
+      if (first.people.length === 0 || second.people.length > 0) return;
+
+      row.cells[index] = { ...first, colSpan: 2 };
+      row.cells[index + 1] = { people: [], rowSpan: 1, covered: true };
+    });
+  });
+}
+
+/**
+ * Tower & Support: one merged cell (a controller spanning MCD and AIS) adds a
+ * second Duty column, which left an empty box on every other row.  A row with
+ * nothing in that column now shows its Duty as one box across both.
+ */
+function mergeEmptyCoveringCells(rows: GridRow[], columns: GridColumn[]) {
+  columns.forEach((column, index) => {
+    if (column.covering) return;
+    const next = columns[index + 1];
+    if (!next || !next.covering || next.group !== column.group || next.half !== column.half) return;
+
+    rows.forEach((row) => {
+      const main = row.cells[index];
+      const extra = row.cells[index + 1];
+      if (main.covered || extra.covered) return;
+      if (main.rowSpan > 1 || extra.rowSpan > 1 || main.colSpan) return;
+      if (extra.people.length > 0) return;
+
+      row.cells[index] = { ...main, colSpan: 2 };
+      row.cells[index + 1] = { people: [], rowSpan: 1, covered: true };
     });
   });
 }
@@ -718,6 +782,17 @@ export function buildRosterGrid(
         return;
       }
 
+      // A remark is free text, not a "NAME/ GRADE - RATING" cell: reading it as
+      // one kept only what came before the first "/", so "UBN-A / OCC-A" showed
+      // as "UBN-A".
+      if (column.group === "remark") {
+        person.name = person.raw;
+        person.grade = undefined;
+        person.rating = undefined;
+        person.timeWindow = undefined;
+        person.flags = [];
+      }
+
       placements.push({
         unit,
         column,
@@ -771,14 +846,15 @@ export function buildRosterGrid(
     //     its own right, alongside a separate "UKN" row but no "UKW" row.
     //
     // They are told apart by whether every named sector also exists on its own:
-    // only then is there anything to span.
+    // only then is there anything to span.  Rows are matched by their whole
+    // label, so a merge reaching "OCC(S)&OCC(N)" spans that row too.
     const singleUnits = new Set(
       rows
-        .filter(({ unit }) => splitUnits(unit).length <= 1)
+        .filter(({ unit }) => coveredRows(unit).length <= 1)
         .map(({ unit }) => normalize(unit)),
     );
     const isCovering = ({ unit }: Placement) => {
-      const parts = splitUnits(unit);
+      const parts = coveredRows(unit);
       return parts.length > 1 && parts.every((part) => singleUnits.has(part));
     };
 
@@ -856,7 +932,7 @@ export function buildRosterGrid(
       { covers: string[]; columnKey: string }
     >();
     bands.forEach(({ unit, column, person }) => {
-      const covers = splitUnits(unit);
+      const covers = coveredRows(unit);
       const anchor = covers[0];
       const cellKey = `${columnKey(column.group, column.half)}:covering`;
       addTo(anchor, cellKey, person);
@@ -897,6 +973,10 @@ export function buildRosterGrid(
     });
 
     applyBandSpans(gridRows, columns, bandSpans);
+    if (key === "positions") {
+      mergeEmptySecondHalves(gridRows, columns);
+      mergeEmptyCoveringCells(gridRows, columns);
+    }
 
     return { key, title, columns, rows: gridRows };
   };

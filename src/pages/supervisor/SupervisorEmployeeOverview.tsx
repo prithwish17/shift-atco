@@ -1,49 +1,48 @@
-import { useMemo } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { addDays, format, parseISO } from "date-fns";
+import {
+  addMonths,
+  eachDayOfInterval,
+  endOfMonth,
+  format,
+  getDay,
+  parseISO,
+  startOfMonth,
+  subMonths,
+} from "date-fns";
 import {
   ArrowLeft,
   CalendarDays,
-  CheckCircle2,
-  Clock3,
+  ChevronLeft,
+  ChevronRight,
   FileText,
-  Hash,
-  Mail,
-  MapPin,
-  Phone,
   Shield,
   UserRound,
-  Waves,
 } from "lucide-react";
 
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { supabase } from "@/integrations/supabase/client";
 import { useEmployeeSchedules, DUTY_DESCRIPTIONS, type EmployeeSchedule } from "@/hooks/useEmployeeSchedules";
-import { useLeaveBalances } from "@/hooks/useLeaves";
+import { useMyLeaveBalanceSummary } from "@/hooks/useMyLeaveBalanceSummary";
 import { useEmployeeProfileByCode } from "@/hooks/useUsers";
-import { buildEmployeeLicenseHealth, getHealthStatusLabel, type LicenseWithExtras } from "@/hooks/useLicenseDashboard";
+import {
+  buildEmployeeLicenseHealth,
+  getHealthStatusLabel,
+  getRatingLabel,
+  type HealthStatus,
+  type LicenseHealthItem,
+  type LicenseWithExtras,
+} from "@/hooks/useLicenseDashboard";
 import { type LeaveRequest } from "@/hooks/useLeaveRequests";
 import { getLeaveTypeLabel } from "@/lib/leaveConstants";
+import { cn } from "@/lib/utils";
 
-type LeaveBalanceRow = {
-  id: string;
-  leave_type: string;
-  balance: number;
-  expiry_date: string | null;
-  year: number;
-};
-
-type ScheduleLeaveRow = {
-  id: string;
-  duty_date: string;
-  duty_code: string;
-  duty_description: string | null;
-};
+/* ── helpers ─────────────────────────────────────────────────────────── */
 
 function formatDisplayDate(value?: string | null) {
   if (!value) return "—";
@@ -51,55 +50,122 @@ function formatDisplayDate(value?: string | null) {
   return Number.isNaN(parsed.getTime()) ? value : format(parsed, "dd MMM yyyy");
 }
 
-function formatScheduleDate(value: string) {
-  return format(parseISO(value), "EEE, dd MMM");
+/** Same palette as the employee's own schedule page, plus dark-mode variants. */
+function dutyColor(code?: string | null): string {
+  if (!code) return "bg-transparent text-slate-400";
+  const c = code.toUpperCase();
+  if (c === "M" || c === "M+A" || c === "CO+M" || c === "SUN+M") return "bg-yellow-100 text-yellow-800 dark:bg-yellow-500/20 dark:text-yellow-200";
+  if (c === "A" || c === "A+M" || c === "CO+A" || c === "SUN+A") return "bg-orange-100 text-orange-800 dark:bg-orange-500/20 dark:text-orange-200";
+  if (c === "N" || c === "CO+N" || c === "SUN+N" || c === "SAT+N" || c === "NO+N") return "bg-blue-100 text-blue-800 dark:bg-blue-500/20 dark:text-blue-200";
+  if (c === "NO" || c === "SAT+NO" || c === "SUN+NO") return "bg-indigo-100 text-indigo-800 dark:bg-indigo-500/20 dark:text-indigo-200";
+  if (c === "CO") return "bg-teal-100 text-teal-800 dark:bg-teal-500/20 dark:text-teal-200";
+  if (c === "LEAVE" || c === "SL") return "bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-200";
+  if (c === "CH" || c === "GO") return "bg-lime-100 text-lime-800 dark:bg-lime-500/20 dark:text-lime-200";
+  if (c === "NH") return "bg-green-100 text-green-800 dark:bg-green-500/20 dark:text-green-200";
+  if (c === "G") return "bg-neutral-200 text-neutral-800 dark:bg-neutral-500/20 dark:text-neutral-200";
+  if (c === "NA") return "bg-gray-100 text-gray-700 dark:bg-gray-500/20 dark:text-gray-300";
+  if (c.startsWith("SAT")) return "bg-cyan-100 text-cyan-800 dark:bg-cyan-500/20 dark:text-cyan-200";
+  if (c.startsWith("SUN")) return "bg-purple-100 text-purple-800 dark:bg-purple-500/20 dark:text-purple-200";
+  if (c === "T" || c === "TR") return "bg-rose-100 text-rose-800 dark:bg-rose-500/20 dark:text-rose-200";
+  return "bg-slate-100 text-slate-700 dark:bg-slate-500/20 dark:text-slate-200";
 }
 
-function extractLeaveTypeFromDescription(value?: string | null) {
-  if (!value) return null;
-  const match = value.match(/\(([^)]+)\)/);
-  return match?.[1]?.trim() || null;
+type DutyTally = { M: number; A: number; N: number; G: number; T: number; leave: number; off: number; worked: number };
+
+/** Counts each part of a combined code (e.g. "M+A" is one morning and one afternoon). */
+function tallyDuties(rows: EmployeeSchedule[]): DutyTally {
+  const tally: DutyTally = { M: 0, A: 0, N: 0, G: 0, T: 0, leave: 0, off: 0, worked: 0 };
+  for (const row of rows) {
+    const parts = String(row.duty_code || "").toUpperCase().split("+").map((p) => p.trim()).filter(Boolean);
+    let worked = false;
+    let leave = false;
+    for (const part of parts) {
+      if (part === "M") { tally.M++; worked = true; }
+      else if (part === "A") { tally.A++; worked = true; }
+      else if (part === "N") { tally.N++; worked = true; }
+      else if (part === "G" || part === "GO") { tally.G++; worked = true; }
+      else if (part === "T" || part === "TR") { tally.T++; worked = true; }
+      else if (part === "LEAVE" || part === "SL") { leave = true; }
+    }
+    if (worked) tally.worked++;
+    else if (leave) tally.leave++;
+    else if (parts.length > 0) tally.off++;
+  }
+  return tally;
 }
 
-function InfoRow({ icon: Icon, label, value }: { icon: typeof Hash; label: string; value: string }) {
+const STATUS_PILL: Record<HealthStatus, string> = {
+  valid: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-300",
+  warning: "bg-amber-100 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300",
+  expired: "bg-red-100 text-red-800 dark:bg-red-500/15 dark:text-red-300",
+  info: "bg-slate-100 text-slate-700 dark:bg-slate-500/15 dark:text-slate-300",
+};
+
+function leaveStatusClass(status: string) {
+  if (status === "Approved") return STATUS_PILL.valid;
+  if (status === "Rejected" || status === "Cancelled") return STATUS_PILL.expired;
+  if (status.startsWith("Pending")) return STATUS_PILL.warning;
+  return STATUS_PILL.info;
+}
+
+const isPendingStatus = (status: string) => status === "Pending WSO" || status === "Pending Supervisor";
+
+/* ── small building blocks ───────────────────────────────────────────── */
+
+function Chip({ label, value, tone }: { label: string; value: string; tone?: string }) {
   return (
-    <div className="flex items-start justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-900/60 sm:gap-3 sm:rounded-2xl sm:px-4 sm:py-3">
-      <div className="flex items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400 sm:gap-2 sm:text-xs md:text-sm">
-        <Icon className="h-3 w-3 sm:h-4 sm:w-4" />
-        <span>{label}</span>
-      </div>
-      <span className="text-right text-[11px] font-medium text-slate-950 dark:text-white sm:text-xs md:text-sm">{value || "—"}</span>
+    <div className="flex min-w-0 flex-col rounded-lg border border-slate-200/80 bg-white/80 px-2.5 py-1.5 dark:border-slate-800 dark:bg-slate-950/60">
+      <span className="text-[9px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 sm:text-[10px]">{label}</span>
+      <span className={cn("truncate text-sm font-semibold text-slate-950 dark:text-white", tone)}>{value}</span>
     </div>
   );
 }
 
-function SummaryMetric({
-  label,
-  value,
-  detail,
-}: {
-  label: string;
-  value: string;
-  detail: string;
-}) {
+function DetailRow({ label, value }: { label: string; value?: string | null }) {
   return (
-    <div className="rounded-[18px] border border-slate-200/80 bg-white/90 p-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-950/70 sm:rounded-[22px] sm:p-4">
-      <p className="text-[9px] font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400 sm:text-[11px] sm:tracking-[0.18em]">{label}</p>
-      <p className="mt-1 text-xl font-semibold tracking-tight text-slate-950 dark:text-white sm:mt-3 sm:text-3xl">{value}</p>
-      <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 sm:mt-1 sm:text-sm">{detail}</p>
+    <div className="flex items-baseline justify-between gap-3 border-b border-dashed border-slate-200 py-1.5 last:border-0 dark:border-slate-800">
+      <dt className="shrink-0 text-xs text-slate-500 dark:text-slate-400">{label}</dt>
+      <dd className="min-w-0 break-words text-right text-xs font-medium text-slate-950 dark:text-white">{value || "—"}</dd>
     </div>
   );
 }
+
+function SectionTitle({ icon: Icon, children, right }: { icon: typeof UserRound; children: ReactNode; right?: ReactNode }) {
+  return (
+    <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-x-3 gap-y-1 space-y-0 px-3 pb-2 pt-3 sm:px-4 sm:pt-4">
+      <CardTitle className="flex items-center gap-2 text-sm font-semibold sm:text-base">
+        <Icon className="h-4 w-4 text-slate-500" />
+        {children}
+      </CardTitle>
+      {right}
+    </CardHeader>
+  );
+}
+
+/* ── page ────────────────────────────────────────────────────────────── */
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 export default function SupervisorEmployeeOverview() {
   const params = useParams();
   const employeeCode = decodeURIComponent(params.employeeCode || "").trim().toUpperCase();
   const today = format(new Date(), "yyyy-MM-dd");
-  const scheduleEnd = format(addDays(new Date(), 9), "yyyy-MM-dd");
+  const [month, setMonth] = useState(() => startOfMonth(new Date()));
+  const monthStart = format(startOfMonth(month), "yyyy-MM-dd");
+  const monthEnd = format(endOfMonth(month), "yyyy-MM-dd");
 
   const { profile, isLoading: profileLoading } = useEmployeeProfileByCode(employeeCode);
-  const { data: leaveBalancesRaw = [], isLoading: balancesLoading } = useLeaveBalances(profile?.id);
-  const { data: upcomingSchedule = [], isLoading: scheduleLoading } = useEmployeeSchedules(profile?.employee_id, today, scheduleEnd, { includeUnpublished: true });
+  const empCode: string | undefined = profile?.employee_id || undefined;
+
+  const { data: monthSchedule = [], isLoading: scheduleLoading } = useEmployeeSchedules(empCode, monthStart, monthEnd, {
+    includeUnpublished: true,
+    enabled: !!empCode,
+  });
+  const { data: todayRows = [] } = useEmployeeSchedules(empCode, today, today, {
+    includeUnpublished: true,
+    enabled: !!empCode,
+  });
+  const leaveBalance = useMyLeaveBalanceSummary(empCode ?? null);
 
   const { data: leaveRequests = [], isLoading: leaveRequestsLoading } = useQuery({
     queryKey: ["supervisor-employee-overview", "leave-requests", profile?.id],
@@ -117,70 +183,49 @@ export default function SupervisorEmployeeOverview() {
     enabled: !!profile?.id,
   });
 
-  const { data: leaveMarkedSchedule = [], isLoading: leaveMarkedLoading } = useQuery({
-    queryKey: ["supervisor-employee-overview", "leave-marked-schedule", profile?.employee_id],
-    queryFn: async () => {
-      if (!profile?.employee_id) return [];
-      const { data, error } = await supabase
-        .from("employee_schedules" as any)
-        .select("id, duty_date, duty_code, duty_description")
-        .eq("employee_code", profile.employee_id)
-        .eq("duty_code", "LEAVE")
-        .order("duty_date", { ascending: false })
-        .limit(12);
-      if (error) throw error;
-      return (data || []) as ScheduleLeaveRow[];
-    },
-    enabled: !!profile?.employee_id,
-  });
-
-  const isLoading = profileLoading || balancesLoading || scheduleLoading || leaveRequestsLoading || leaveMarkedLoading;
-
   const licenseHealth = useMemo(
     () => buildEmployeeLicenseHealth(profile, ((profile?.licenses || []) as LicenseWithExtras[])),
     [profile],
   );
 
-  const leaveBalances = useMemo(() => {
-    const rows = (leaveBalancesRaw || []) as LeaveBalanceRow[];
-    return rows
-      .sort((left, right) => right.year - left.year || left.leave_type.localeCompare(right.leave_type));
-  }, [leaveBalancesRaw]);
+  const scheduleByDate = useMemo(() => {
+    const map = new Map<string, EmployeeSchedule>();
+    for (const row of monthSchedule) map.set(row.duty_date, row);
+    return map;
+  }, [monthSchedule]);
+
+  const tally = useMemo(() => tallyDuties(monthSchedule), [monthSchedule]);
+
+  const calendarDays = useMemo(
+    () => eachDayOfInterval({ start: startOfMonth(month), end: endOfMonth(month) }),
+    [month],
+  );
+  const leadingBlanks = getDay(startOfMonth(month));
+
+  /** Requests (not rejected/cancelled) touching a date, so the calendar can flag pending leave too. */
+  const requestOnDate = (iso: string) =>
+    leaveRequests.find(
+      (r) => r.status !== "Rejected" && r.status !== "Cancelled" && r.start_date <= iso && r.end_date >= iso,
+    );
 
   const leaveSummary = useMemo(() => ({
-    approved: leaveRequests.filter((request) => request.status === "Approved").length,
-    pending: leaveRequests.filter((request) => request.status === "Pending WSO" || request.status === "Pending Supervisor").length,
-    rejected: leaveRequests.filter((request) => request.status === "Rejected").length,
+    approved: leaveRequests.filter((r) => r.status === "Approved").length,
+    pending: leaveRequests.filter((r) => isPendingStatus(r.status)).length,
+    rejected: leaveRequests.filter((r) => r.status === "Rejected").length,
   }), [leaveRequests]);
 
-  const scheduledLeaveEntries = useMemo(() => {
-    return leaveMarkedSchedule.map((row) => {
-      const matchingRequest = leaveRequests.find((request) => (
-        request.status !== "Rejected" &&
-        request.status !== "Cancelled" &&
-        request.start_date <= row.duty_date &&
-        request.end_date >= row.duty_date
-      ));
+  const credentialRows: LicenseHealthItem[] = useMemo(() => [
+    ...licenseHealth.licenses,
+    ...licenseHealth.compliance,
+    ...licenseHealth.ratings.filter((r) => r.isActive),
+    ...licenseHealth.qualifications,
+  ], [licenseHealth]);
 
-      const derivedType = matchingRequest?.leave_type || extractLeaveTypeFromDescription(row.duty_description);
-
-      return {
-        ...row,
-        leaveType: derivedType,
-        requestStatus: matchingRequest?.status || null,
-      };
-    });
-  }, [leaveMarkedSchedule, leaveRequests]);
-
-  const profileDetails = (profile?.profile_details || {}) as Record<string, string | null | undefined>;
-  const todaySchedule = upcomingSchedule.find((entry) => entry.duty_date === today);
-  const dutyDaysAhead = upcomingSchedule.filter((entry) => !["NO", "CO", "SAT", "SUN", "NH", "CH", "NA"].includes(String(entry.duty_code || "").toUpperCase())).length;
-
-  if (isLoading) {
+  if (profileLoading) {
     return (
       <DashboardLayout role="supervisor">
         <div className="flex h-64 items-center justify-center">
-          <div className="h-12 w-12 animate-spin rounded-full border-b-2 border-primary" />
+          <div className="h-10 w-10 animate-spin rounded-full border-b-2 border-primary" />
         </div>
       </DashboardLayout>
     );
@@ -189,17 +234,15 @@ export default function SupervisorEmployeeOverview() {
   if (!profile) {
     return (
       <DashboardLayout role="supervisor">
-        <div className="space-y-6">
+        <div className="space-y-4">
           <Link to="/supervisor" className="inline-flex items-center gap-2 text-sm font-medium text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white">
             <ArrowLeft className="h-4 w-4" />
             Back to dashboard
           </Link>
-          <Card className="rounded-[28px] border-slate-200/80 dark:border-slate-800">
-            <CardContent className="px-6 py-16 text-center">
-              <p className="text-lg font-semibold text-slate-950 dark:text-white">Employee not found</p>
-              <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
-                No employee profile matched code {employeeCode || "—"}.
-              </p>
+          <Card className="rounded-2xl">
+            <CardContent className="px-6 py-12 text-center">
+              <p className="text-lg font-semibold">Employee not found</p>
+              <p className="mt-1 text-sm text-slate-500">No employee profile matched code {employeeCode || "—"}.</p>
             </CardContent>
           </Card>
         </div>
@@ -207,305 +250,355 @@ export default function SupervisorEmployeeOverview() {
     );
   }
 
+  const details = (profile.profile_details || {}) as Record<string, unknown>;
+  const detail = (key: string) => {
+    const value = details[key];
+    return value === null || value === undefined || value === "" ? null : String(value);
+  };
+  const training = (profile.linked_training_record || null) as Record<string, unknown> | null;
+
+  /* Fields from the Licence Management page (ELPA, Medical, Instructor/Examiner tabs) and the ratings sync. */
+  const trainingText = (key: string) => {
+    const value = training?.[key];
+    return value === null || value === undefined || value === "" ? null : String(value);
+  };
+  const trainingMap = (key: string) => {
+    const value = training?.[key];
+    return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+  };
+  const validityList = (validityKey: string, flagKey: string) => {
+    const dated = Object.entries(trainingMap(validityKey))
+      .filter(([, until]) => Boolean(until))
+      .map(([key, until]) => `${getRatingLabel(key)} (to ${formatDisplayDate(String(until))})`);
+    if (dated.length) return dated.join(", ");
+    const flagged = Object.entries(trainingMap(flagKey)).filter(([, v]) => Boolean(v)).map(([key]) => getRatingLabel(key));
+    return flagged.length ? flagged.join(", ") : null;
+  };
+  const kolkataJoining = trainingText("kolkata_joining_date");
+  const ratingsHeld = licenseHealth.ratings.filter((r) => r.isActive).map((r) => r.label).join(", ")
+    || detail("equipment_qualifications");
+  const elpaLevel = trainingText("elpa_level") || detail("icao_english_proficiency_level");
+  const elpaUntil = trainingText("elpa_endorsed_upto") || trainingText("elpa_valid_upto");
+  const elpaValue = elpaLevel
+    ? `Level ${elpaLevel}${elpaUntil ? ` · to ${formatDisplayDate(elpaUntil)}` : ""}`
+    : null;
+  const medStatus = trainingText("med_status") || detail("medical_cert_class");
+  const medUntil = trainingText("med_endorsed_upto") || detail("medical_cert_validity");
+  const medicalValue = medStatus || medUntil
+    ? [medStatus, medUntil ? `to ${formatDisplayDate(medUntil)}` : null].filter(Boolean).join(" · ")
+    : null;
+  const ojtiValue = validityList("instructor_validity", "ojti");
+  const examinerValue = validityList("examiner_validity", "examiner");
   const displayName = profile.full_name || "Unknown";
   const initials = displayName.split(" ").map((part: string) => part[0]).join("").slice(0, 2).toUpperCase();
+  const todayDuty = todayRows[0];
+  const shift = profile.current_shift ? String(profile.current_shift).toUpperCase() : null;
+  const licenseTone =
+    licenseHealth.overallStatus === "expired" ? "text-red-600 dark:text-red-400"
+      : licenseHealth.overallStatus === "warning" ? "text-amber-600 dark:text-amber-400"
+        : licenseHealth.overallStatus === "valid" ? "text-emerald-600 dark:text-emerald-400" : undefined;
+  const balanceValue = (left: number, total: number) => (leaveBalance.isLoading ? "…" : `${left}/${total}`);
 
   return (
     <DashboardLayout role="supervisor">
-      <div className="space-y-4 sm:space-y-6 lg:space-y-8">
-        <section className="overflow-hidden rounded-[24px] border border-slate-200 bg-[radial-gradient(circle_at_top_left,rgba(59,130,246,0.18),transparent_26%),radial-gradient(circle_at_top_right,rgba(16,185,129,0.14),transparent_24%),linear-gradient(135deg,#ffffff_0%,#f8fbff_42%,#f8fafc_100%)] p-4 shadow-[0_28px_80px_-48px_rgba(15,23,42,0.42)] dark:border-slate-800 dark:bg-[radial-gradient(circle_at_top_left,rgba(59,130,246,0.18),transparent_22%),radial-gradient(circle_at_top_right,rgba(16,185,129,0.12),transparent_20%),linear-gradient(135deg,rgba(15,23,42,0.98)_0%,rgba(15,23,42,0.96)_48%,rgba(3,7,18,0.98)_100%)] sm:rounded-[30px] sm:p-6">
-          <div className="flex flex-col gap-4 sm:gap-6 xl:flex-row xl:items-start xl:justify-between">
-            <div className="space-y-4 sm:space-y-5">
-              <Link to="/supervisor" className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white sm:gap-2 sm:text-sm">
-                <ArrowLeft className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
-                Back to dashboard
-              </Link>
-
-              <div className="flex items-start gap-3 sm:gap-4">
-                <Avatar className="h-10 w-10 rounded-2xl border border-white/70 shadow-sm dark:border-white/10 sm:h-12 sm:w-12 sm:rounded-3xl md:h-16 md:w-16">
-                  <AvatarImage src={profile.photo_url || undefined} alt={displayName} />
-                  <AvatarFallback className="rounded-2xl bg-slate-950 text-xs font-semibold text-white dark:bg-white dark:text-slate-950 sm:rounded-3xl sm:text-sm md:text-lg">
-                    {initials}
-                  </AvatarFallback>
-                </Avatar>
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h1 className="text-xl font-semibold tracking-tight text-slate-950 dark:text-white sm:text-2xl md:text-3xl">{displayName}</h1>
-                    <Badge className="rounded-full bg-slate-950 px-2 py-0.5 text-[10px] text-white dark:bg-white dark:text-slate-950 sm:px-3 sm:py-1 sm:text-xs md:text-sm">{profile.employee_id}</Badge>
-                  </div>
-                  <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400 sm:mt-2 sm:text-xs md:text-sm">
-                    {profile.designation || "Designation not recorded"} · {profile.current_shift ? `${String(profile.current_shift).toUpperCase()} shift` : "No shift assigned"}
-                  </p>
-                  <div className="mt-2 flex flex-wrap gap-1 sm:mt-3 sm:gap-2">
-                    {profile.station ? <Badge variant="outline" className="rounded-full px-2 py-0.5 text-xs sm:px-3 sm:py-1 sm:text-sm">{profile.station}</Badge> : null}
-                    {profile.stream ? <Badge variant="outline" className="rounded-full px-2 py-0.5 text-xs sm:px-3 sm:py-1 sm:text-sm">{String(profile.stream).toUpperCase()}</Badge> : null}
-                    {profile.role ? <Badge variant="outline" className="rounded-full px-2 py-0.5 text-xs capitalize sm:px-3 sm:py-1 sm:text-sm">{profile.role}</Badge> : null}
-                  </div>
+      <div className="space-y-3 sm:space-y-4">
+        {/* ── Header ── */}
+        <section className="rounded-2xl border border-slate-200 bg-gradient-to-br from-white to-slate-50 p-3 shadow-sm dark:border-slate-800 dark:from-slate-950 dark:to-slate-900 sm:p-4">
+          <Link to="/supervisor" className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-500 hover:text-slate-950 dark:text-slate-400 dark:hover:text-white">
+            <ArrowLeft className="h-3.5 w-3.5" />
+            Back
+          </Link>
+          <div className="mt-2 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex min-w-0 items-center gap-3">
+              <Avatar className="h-12 w-12 rounded-xl border border-white shadow-sm dark:border-white/10">
+                <AvatarImage src={profile.photo_url || undefined} alt={displayName} />
+                <AvatarFallback className="rounded-xl bg-slate-900 text-sm font-semibold text-white dark:bg-white dark:text-slate-900">{initials}</AvatarFallback>
+              </Avatar>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1 className="truncate text-lg font-semibold tracking-tight sm:text-xl">{displayName}</h1>
+                  <Badge className="rounded-full px-2 py-0 text-[11px]">{profile.employee_id}</Badge>
+                  {profile.role ? <Badge variant="outline" className="rounded-full px-2 py-0 text-[11px] capitalize">{profile.role}</Badge> : null}
                 </div>
+                <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                  {[profile.designation, shift ? `${shift} shift` : null, profile.station, profile.stream ? String(profile.stream).toUpperCase() : null]
+                    .filter(Boolean)
+                    .join(" · ") || "No designation recorded"}
+                </p>
               </div>
             </div>
-
-            <div className="grid gap-3 sm:grid-cols-2 xl:w-[520px]">
-              <SummaryMetric
-                label="Current Shift"
-                value={profile.current_shift ? String(profile.current_shift).toUpperCase() : "—"}
-                detail={todaySchedule ? `${todaySchedule.duty_code} today` : "No schedule row for today"}
+            <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6 lg:w-[620px]">
+              <Chip
+                label="Today"
+                value={todayDuty ? `${todayDuty.duty_code}` : "—"}
               />
-              <SummaryMetric
-                label="Leave Requests"
-                value={String(leaveRequests.length)}
-                detail={`${leaveSummary.pending} pending · ${leaveSummary.approved} approved`}
-              />
-              <SummaryMetric
-                label="License Status"
-                value={licenseHealth.overallLabel}
-                detail={licenseHealth.summary}
-              />
-              <SummaryMetric
-                label="Today's Duty Marked"
-                value={todaySchedule?.duty_code || "—"}
-                detail={todaySchedule?.duty_description || DUTY_DESCRIPTIONS[todaySchedule?.duty_code || ""] || "No duty marked for today"}
+              <Chip label="Licence" value={licenseHealth.overallLabel} tone={licenseTone} />
+              <Chip label="CL left" value={balanceValue(leaveBalance.casual.left, leaveBalance.casual.total)} />
+              <Chip label="RH left" value={balanceValue(leaveBalance.restricted.left, leaveBalance.restricted.total)} />
+              <Chip label="Comp-off" value={leaveBalance.isLoading ? "…" : String(leaveBalance.compOff.available)} />
+              <Chip
+                label="Pending"
+                value={leaveRequestsLoading ? "…" : String(leaveSummary.pending)}
+                tone={leaveSummary.pending > 0 ? "text-amber-600 dark:text-amber-400" : undefined}
               />
             </div>
           </div>
         </section>
 
-        <section className="grid gap-3 sm:gap-4 xl:grid-cols-2">
-          <Card className="rounded-[28px] border-slate-200/80 dark:border-slate-800">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-lg sm:text-xl">
-                <UserRound className="h-4 w-4 text-sky-600 dark:text-sky-300 sm:h-5 sm:w-5" />
-                Profile Details
-              </CardTitle>
-              <CardDescription>Core identity, contacts, and personnel context.</CardDescription>
-            </CardHeader>
-            <CardContent className="grid gap-3">
-              <InfoRow icon={Hash} label="Employee ID" value={profile.employee_id || "—"} />
-              <InfoRow icon={Mail} label="Email" value={profile.email || "—"} />
-              <InfoRow icon={Phone} label="Mobile" value={profile.mobile || "—"} />
-              <InfoRow icon={Phone} label="Emergency Contact" value={profile.emergency_contact || "—"} />
-              <InfoRow icon={MapPin} label="Station" value={profile.station || "—"} />
-              <InfoRow icon={Waves} label="Stream" value={profile.stream ? String(profile.stream).toUpperCase() : "—"} />
-              <InfoRow icon={CalendarDays} label="Date of Joining" value={formatDisplayDate(profile.date_of_joining)} />
-              <InfoRow icon={CalendarDays} label="Date of Birth" value={formatDisplayDate(profile.date_of_birth)} />
-              <InfoRow icon={FileText} label="Department" value={profile.department || "—"} />
-              <InfoRow icon={FileText} label="Security Clearance" value={String(profileDetails.security_clearance_status || "—")} />
+        <section className="grid gap-3 sm:gap-4 lg:grid-cols-5">
+          {/* ── Duty calendar ── */}
+          <Card className="rounded-2xl lg:col-span-3">
+            <SectionTitle
+              icon={CalendarDays}
+              right={
+                <div className="flex items-center gap-1">
+                  <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setMonth((m) => subMonths(m, 1))} aria-label="Previous month">
+                    <ChevronLeft className="h-4 w-4" />
+                  </Button>
+                  <button
+                    type="button"
+                    className="min-w-[80px] text-center text-xs font-semibold sm:min-w-[96px]"
+                    onClick={() => setMonth(startOfMonth(new Date()))}
+                    title="Back to this month"
+                  >
+                    {format(month, "MMM yyyy")}
+                  </button>
+                  <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setMonth((m) => addMonths(m, 1))} aria-label="Next month">
+                    <ChevronRight className="h-4 w-4" />
+                  </Button>
+                </div>
+              }
+            >
+              Duties
+            </SectionTitle>
+            <CardContent className="px-2 pb-3 sm:px-4 sm:pb-4">
+              <div className="grid grid-cols-7 gap-0.5 text-center sm:gap-1">
+                {WEEKDAYS.map((d) => (
+                  <div key={d} className="pb-1 text-[10px] font-semibold uppercase text-slate-400">{d}</div>
+                ))}
+                {Array.from({ length: leadingBlanks }).map((_, i) => <div key={`blank-${i}`} />)}
+                {calendarDays.map((day) => {
+                  const iso = format(day, "yyyy-MM-dd");
+                  const row = scheduleByDate.get(iso);
+                  const request = requestOnDate(iso);
+                  const pendingLeave = request && isPendingStatus(request.status);
+                  const isTodayCell = iso === today;
+                  const tooltip = [
+                    format(day, "EEE dd MMM"),
+                    row ? `${row.duty_code} — ${row.duty_description || DUTY_DESCRIPTIONS[row.duty_code] || "Scheduled"}` : "No duty marked",
+                    request ? `${getLeaveTypeLabel(request.leave_type)} (${request.status})` : null,
+                  ].filter(Boolean).join("\n");
+                  return (
+                    <div
+                      key={iso}
+                      title={tooltip}
+                      className={cn(
+                        "relative flex h-11 min-w-0 flex-col items-center justify-center overflow-hidden rounded-md border text-[10px] sm:h-12",
+                        isTodayCell ? "border-slate-900 ring-1 ring-slate-900 dark:border-white dark:ring-white" : "border-slate-100 dark:border-slate-800",
+                        row ? dutyColor(row.duty_code) : "bg-slate-50/50 dark:bg-slate-900/40",
+                      )}
+                    >
+                      <span className="absolute left-0.5 top-0 text-[8px] opacity-60 sm:left-1 sm:top-0.5 sm:text-[9px]">{format(day, "d")}</span>
+                      <span className="mt-2 max-w-full px-0.5 text-[9px] font-bold leading-[1.05] [overflow-wrap:anywhere] sm:mt-1.5 sm:text-xs">
+                        {row ? (row.duty_code.toUpperCase() === "LEAVE" ? "L" : row.duty_code.replace(/\+/g, "+\u200B")) : ""}
+                      </span>
+                      {request ? (
+                        <span
+                          className={cn(
+                            "absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full sm:right-1 sm:top-1",
+                            pendingLeave ? "bg-amber-500" : "bg-red-500",
+                          )}
+                        />
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                {scheduleLoading ? (
+                  <span className="text-slate-500">Loading duties…</span>
+                ) : monthSchedule.length === 0 ? (
+                  <span className="text-slate-500">No duties marked for {format(month, "MMMM")}.</span>
+                ) : (
+                  <>
+                    <span className="mr-1 font-semibold text-slate-700 dark:text-slate-200">{tally.worked} duty days</span>
+                    {tally.M > 0 && <span className={cn("rounded px-1.5 py-0.5 font-semibold", dutyColor("M"))}>M {tally.M}</span>}
+                    {tally.A > 0 && <span className={cn("rounded px-1.5 py-0.5 font-semibold", dutyColor("A"))}>A {tally.A}</span>}
+                    {tally.N > 0 && <span className={cn("rounded px-1.5 py-0.5 font-semibold", dutyColor("N"))}>N {tally.N}</span>}
+                    {tally.G > 0 && <span className={cn("rounded px-1.5 py-0.5 font-semibold", dutyColor("G"))}>G {tally.G}</span>}
+                    {tally.T > 0 && <span className={cn("rounded px-1.5 py-0.5 font-semibold", dutyColor("T"))}>T {tally.T}</span>}
+                    <span className={cn("rounded px-1.5 py-0.5 font-semibold", dutyColor("CO"))}>Off {tally.off}</span>
+                    <span className={cn("rounded px-1.5 py-0.5 font-semibold", dutyColor("LEAVE"))}>Leave {tally.leave}</span>
+                  </>
+                )}
+                <span className="flex w-full items-center gap-2 text-slate-500 sm:ml-auto sm:w-auto">
+                  <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-red-500" />leave</span>
+                  <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" />pending</span>
+                </span>
+              </div>
             </CardContent>
           </Card>
 
-          <Card className="rounded-[28px] border-slate-200/80 dark:border-slate-800">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-lg sm:text-xl">
-                <FileText className="h-4 w-4 text-amber-600 dark:text-amber-300 sm:h-5 sm:w-5" />
-                Leave Details
-              </CardTitle>
-              <CardDescription>Balances and most recent leave workflow activity.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-2 sm:gap-3 sm:grid-cols-3">
-                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400 sm:text-[11px]">Pending</p>
-                  <p className="mt-1 text-xl font-semibold text-slate-950 dark:text-white sm:mt-2 sm:text-2xl">{leaveSummary.pending}</p>
-                </div>
-                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400 sm:text-[11px]">Approved</p>
-                  <p className="mt-1 text-xl font-semibold text-slate-950 dark:text-white sm:mt-2 sm:text-2xl">{leaveSummary.approved}</p>
-                </div>
-                <div className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4">
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400 sm:text-[11px]">Rejected</p>
-                  <p className="mt-1 text-xl font-semibold text-slate-950 dark:text-white sm:mt-2 sm:text-2xl">{leaveSummary.rejected}</p>
-                </div>
+          {/* ── Leave ── */}
+          <Card className="rounded-2xl lg:col-span-2">
+            <SectionTitle icon={FileText} right={<span className="text-[11px] text-slate-500">{new Date().getFullYear()}</span>}>
+              Leave
+            </SectionTitle>
+            <CardContent className="space-y-3 px-3 pb-3 sm:px-4 sm:pb-4">
+              <div className="grid grid-cols-3 gap-1.5">
+                <Chip label="Casual" value={leaveBalance.isLoading ? "…" : `${leaveBalance.casual.left} left`} />
+                <Chip label="Restricted" value={leaveBalance.isLoading ? "…" : `${leaveBalance.restricted.left} left`} />
+                <Chip label="Comp-off" value={leaveBalance.isLoading ? "…" : `${leaveBalance.compOff.available} avail`} />
               </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {leaveBalance.isLoading
+                  ? "Reading the leave register…"
+                  : leaveBalance.hasRecord
+                    ? `Used: CL ${leaveBalance.casual.used} · RH ${leaveBalance.restricted.used} · comp-off ${leaveBalance.compOff.used} used, ${leaveBalance.compOff.expired} expired`
+                    : "No leave-register row for this year; showing default entitlements."}
+              </p>
+              {leaveBalance.expiringCompOffs.length > 0 ? (
+                <p className="rounded-md bg-amber-50 px-2 py-1 text-[11px] text-amber-800 dark:bg-amber-500/10 dark:text-amber-300">
+                  {leaveBalance.expiringCompOffs.length} comp-off{leaveBalance.expiringCompOffs.length > 1 ? "s" : ""} expiring soon
+                </p>
+              ) : null}
 
               <div>
-                <p className="text-sm font-semibold text-slate-950 dark:text-white">Leave Balances</p>
-                <div className="mt-3 grid gap-2 sm:gap-3 sm:grid-cols-2">
-                  {leaveBalances.length > 0 ? (
-                    leaveBalances.map((balance) => (
-                      <div key={balance.id} className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4">
-                        <div className="flex items-center justify-between gap-3">
-                          <p className="text-xs font-semibold text-slate-950 dark:text-white sm:text-sm">{balance.leave_type.toUpperCase()}</p>
-                          <Badge variant="outline" className="rounded-full px-1.5 py-0.5 text-xs sm:px-2 sm:py-1 sm:text-sm">{balance.year}</Badge>
-                        </div>
-                        <p className="mt-1 text-xl font-semibold text-slate-950 dark:text-white sm:mt-2 sm:text-2xl">{balance.balance}</p>
-                        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                          Expiry: {formatDisplayDate(balance.expiry_date)}
+                <div className="flex flex-wrap items-center justify-between gap-x-2 text-[11px] text-slate-500">
+                  <span className="font-semibold uppercase tracking-wider">Requests</span>
+                  <span>{leaveSummary.pending} pending · {leaveSummary.approved} approved · {leaveSummary.rejected} rejected</span>
+                </div>
+                <ul className="mt-1.5 divide-y divide-slate-100 dark:divide-slate-800">
+                  {leaveRequests.slice(0, 6).map((request) => (
+                    <li key={request.id} className="flex items-center justify-between gap-2 py-1.5">
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-medium">{getLeaveTypeLabel(request.leave_type)}</p>
+                        <p className="text-[11px] text-slate-500">
+                          {format(parseISO(request.start_date), "dd MMM")}
+                          {request.end_date !== request.start_date ? ` – ${format(parseISO(request.end_date), "dd MMM yy")}` : ` ${format(parseISO(request.start_date), "yy")}`}
+                          {request.total_days ? ` · ${request.total_days}d` : ""}
                         </p>
                       </div>
-                    ))
-                  ) : (
-                    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-8 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400 sm:col-span-2">
-                      No leave balances are stored for this employee yet.
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <p className="text-sm font-semibold text-slate-950 dark:text-white">Leave Marked in Schedule</p>
-                <div className="mt-3 space-y-2 sm:space-y-3">
-                  {scheduledLeaveEntries.map((entry) => (
-                    <div key={entry.id} className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <p className="text-xs font-semibold text-slate-950 dark:text-white sm:text-sm">{formatDisplayDate(entry.duty_date)}</p>
-                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                            {entry.leaveType ? getLeaveTypeLabel(entry.leaveType) : "Leave type not captured"}
-                          </p>
-                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 sm:mt-2">
-                            {entry.duty_description || "Leave marked from schedule"}
-                          </p>
-                        </div>
-                        {entry.requestStatus ? (
-                          <Badge variant="outline" className="rounded-full px-1.5 py-0.5 text-xs sm:px-2 sm:py-1 sm:text-sm">{entry.requestStatus}</Badge>
-                        ) : (
-                          <Badge variant="outline" className="rounded-full px-1.5 py-0.5 text-xs sm:px-2 sm:py-1 sm:text-sm">Schedule only</Badge>
-                        )}
-                      </div>
-                    </div>
+                      <span className={cn("shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold", leaveStatusClass(request.status))}>
+                        {request.status}
+                      </span>
+                    </li>
                   ))}
-                  {scheduledLeaveEntries.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-8 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
-                      No leave-marked schedule dates were found for this employee.
-                    </div>
+                  {!leaveRequestsLoading && leaveRequests.length === 0 ? (
+                    <li className="py-3 text-center text-xs text-slate-500">No leave requests.</li>
                   ) : null}
-                </div>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between">
-                  <p className="text-sm font-semibold text-slate-950 dark:text-white">Leave Requests</p>
-                  {leaveRequests.length > 0 && (
-                    <span className="text-[11px] text-slate-400 dark:text-slate-500">
-                      {leaveRequests.length}{leaveRequests.length === 100 ? "+" : ""} total
-                    </span>
-                  )}
-                </div>
-                <div className="mt-3 space-y-2 sm:space-y-3">
-                  {leaveRequests.slice(0, 10).map((request) => (
-                    <div key={request.id} className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <p className="text-xs font-semibold text-slate-950 dark:text-white sm:text-sm">{getLeaveTypeLabel(request.leave_type)}</p>
-                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                            {formatDisplayDate(request.start_date)} to {formatDisplayDate(request.end_date)}
-                          </p>
-                        </div>
-                        <Badge variant="outline" className="rounded-full px-1.5 py-0.5 text-xs sm:px-2 sm:py-1 sm:text-sm">{request.status}</Badge>
-                      </div>
-                    </div>
-                  ))}
-                  {leaveRequests.length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-8 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400">
-                      No leave requests are available for this employee.
-                    </div>
-                  ) : null}
-                  {leaveRequests.length > 10 ? (
-                    <p className="text-center text-[11px] text-slate-400 dark:text-slate-500">
-                      Showing 10 of {leaveRequests.length}{leaveRequests.length === 100 ? "+" : ""} requests
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </section>
-
-        <section className="grid gap-3 sm:gap-4 xl:grid-cols-[1.08fr_0.92fr]">
-          <Card className="rounded-[28px] border-slate-200/80 dark:border-slate-800">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-lg sm:text-xl">
-                <Shield className="h-4 w-4 text-emerald-600 dark:text-emerald-300 sm:h-5 sm:w-5" />
-                License Details
-              </CardTitle>
-              <CardDescription>Operational validity, ratings, medical, and ELPA signals in one view.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-4">
-                <SummaryMetric label="Overall" value={licenseHealth.overallLabel} detail={licenseHealth.overallStatus.toUpperCase()} />
-                <SummaryMetric label="Active Ratings" value={String(licenseHealth.activeRatingsCount)} detail="Operationally active ratings" />
-                <SummaryMetric label="Expired Items" value={String(licenseHealth.expiredCount)} detail="Credentials already overdue" />
-                <SummaryMetric label="Due Soon" value={String(licenseHealth.warningCount)} detail="Credentials approaching renewal" />
-              </div>
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <InfoRow icon={Hash} label="License Number" value={licenseHealth.licenseNumber || "—"} />
-                <InfoRow icon={Shield} label="Highest Rating" value={licenseHealth.highestRating || "—"} />
-                <InfoRow icon={Clock3} label="Next Review" value={licenseHealth.nextExpiry?.expiryDate ? formatDisplayDate(licenseHealth.nextExpiry.expiryDate) : "—"} />
-                <InfoRow icon={CheckCircle2} label="ELPA" value={String((profile.linked_training_record as Record<string, string | null> | null)?.elpa_level || profileDetails.icao_english_proficiency_level || "—")} />
-              </div>
-
-              <div>
-                <p className="text-sm font-semibold text-slate-950 dark:text-white">Active Ratings</p>
-                <div className="mt-3 grid gap-2 md:grid-cols-2 sm:gap-3">
-                  {licenseHealth.ratings.filter((rating) => rating.isActive).slice(0, 4).map((rating) => (
-                    <div key={rating.id} className="rounded-2xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4">
-                      <div className="flex items-start justify-between gap-3">
-                        <div>
-                          <p className="text-xs font-semibold text-slate-950 dark:text-white sm:text-sm">{rating.label}</p>
-                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{rating.subtitle}</p>
-                        </div>
-                        <Badge variant="outline" className="rounded-full px-1.5 py-0.5 text-xs sm:px-2 sm:py-1 sm:text-sm">{getHealthStatusLabel(rating)}</Badge>
-                      </div>
-                      <p className="mt-2 text-xs text-slate-500 dark:text-slate-400 sm:mt-3">
-                        {rating.exemptByAccS
-                          ? 'Validity covered by active ACC(S) rating'
-                          : `Proficiency valid upto ${formatDisplayDate(rating.expiryDate)}`}
-                      </p>
-                    </div>
-                  ))}
-                  {licenseHealth.ratings.filter((rating) => rating.isActive).length === 0 ? (
-                    <div className="rounded-2xl border border-dashed border-slate-300 bg-slate-50/70 px-4 py-8 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400 md:col-span-2">
-                      No active operational ratings are linked to this employee.
-                    </div>
-                  ) : null}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="rounded-[28px] border-slate-200/80 dark:border-slate-800">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-lg sm:text-xl">
-                <Clock3 className="h-4 w-4 text-violet-600 dark:text-violet-300 sm:h-5 sm:w-5" />
-                Team Details
-              </CardTitle>
-              <CardDescription>Current shift identity and immediate schedule context.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3">
-              <InfoRow icon={Waves} label="Current Shift" value={profile.current_shift ? String(profile.current_shift).toUpperCase() : "—"} />
-              <InfoRow icon={CalendarDays} label="Today" value={todaySchedule ? `${todaySchedule.duty_code} · ${todaySchedule.duty_description || DUTY_DESCRIPTIONS[todaySchedule.duty_code] || "Scheduled"}` : "No schedule row"} />
-              <InfoRow icon={CheckCircle2} label="Duty Days Ahead" value={String(dutyDaysAhead)} />
-            </CardContent>
-          </Card>
-        </section>
-
-        <section>
-          <Card className="rounded-[28px] border-slate-200/80 dark:border-slate-800">
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2 text-lg sm:text-xl">
-                <CalendarDays className="h-4 w-4 text-sky-600 dark:text-sky-300 sm:h-5 sm:w-5" />
-                Next 10 Days Schedule
-              </CardTitle>
-              <CardDescription>Forward-looking duty plan for supervisor review and staffing awareness.</CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid gap-2 lg:grid-cols-2 xl:grid-cols-5 sm:gap-3">
-                {upcomingSchedule.map((entry: EmployeeSchedule) => (
-                  <div key={`${entry.id}-${entry.duty_date}`} className="rounded-[22px] border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-900/60 sm:p-4">
-                    <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400 sm:text-[11px]">{formatScheduleDate(entry.duty_date)}</p>
-                    <p className="mt-2 text-xl font-semibold tracking-tight text-slate-950 dark:text-white sm:mt-3 sm:text-2xl">{entry.duty_code}</p>
-                    <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400 sm:mt-2 sm:text-sm sm:leading-6">
-                      {entry.duty_description || DUTY_DESCRIPTIONS[entry.duty_code] || "Scheduled duty"}
-                    </p>
-                  </div>
-                ))}
-                {upcomingSchedule.length === 0 ? (
-                  <div className="rounded-[24px] border border-dashed border-slate-300 bg-slate-50/70 px-5 py-12 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900/40 dark:text-slate-400 xl:col-span-5">
-                    No schedule rows were found for the next 10 days.
-                  </div>
+                </ul>
+                {leaveRequests.length > 6 ? (
+                  <p className="mt-1 text-center text-[11px] text-slate-400">
+                    Showing 6 of {leaveRequests.length}{leaveRequests.length === 100 ? "+" : ""}
+                  </p>
                 ) : null}
               </div>
+            </CardContent>
+          </Card>
+        </section>
+
+        <section className="grid gap-3 sm:gap-4 lg:grid-cols-5">
+          {/* ── Licence, ratings, medical, ELPA ── */}
+          <Card className="rounded-2xl lg:col-span-3">
+            <SectionTitle
+              icon={Shield}
+              right={
+                <span className="text-[11px] text-slate-500">
+                  {licenseHealth.activeRatingsCount} active · {licenseHealth.warningCount} due · {licenseHealth.expiredCount} expired
+                </span>
+              }
+            >
+              Licence &amp; ratings
+            </SectionTitle>
+            <CardContent className="px-3 pb-3 sm:px-4 sm:pb-4">
+              <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                <span><span className="text-slate-500">Licence no.</span> <b>{licenseHealth.licenseNumber || "—"}</b></span>
+                <span><span className="text-slate-500">Highest rating</span> <b>{licenseHealth.highestRating || "—"}</b></span>
+                <span><span className="text-slate-500">Next due</span> <b>{licenseHealth.nextExpiry ? `${licenseHealth.nextExpiry.label} · ${formatDisplayDate(licenseHealth.nextExpiry.expiryDate)}` : "—"}</b></span>
+              </div>
+              {credentialRows.length > 0 ? (
+                <>
+                <ul className="divide-y divide-slate-100 dark:divide-slate-800 sm:hidden">
+                  {credentialRows.map((item) => {
+                    const exempt = "exemptByAccS" in item && (item as { exemptByAccS?: boolean }).exemptByAccS;
+                    return (
+                      <li key={`m-${item.kind}-${item.id}`} className="flex items-start justify-between gap-2 py-1.5">
+                        <div className="min-w-0">
+                          <p className="text-xs font-medium">{item.label}</p>
+                          <p className="text-[11px] text-slate-500 [overflow-wrap:anywhere]">
+                            {exempt ? "Covered by ACC(S)" : `Valid upto ${formatDisplayDate(item.expiryDate)}`}
+                          </p>
+                        </div>
+                        <span className={cn("shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold", STATUS_PILL[item.status])}>
+                          {getHealthStatusLabel(item)}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+                <div className="hidden overflow-x-auto sm:block">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 text-left text-[10px] uppercase tracking-wider text-slate-400 dark:border-slate-800">
+                        <th className="py-1.5 pr-2 font-semibold">Item</th>
+                        <th className="py-1.5 pr-2 font-semibold">Detail</th>
+                        <th className="py-1.5 pr-2 font-semibold">Valid upto</th>
+                        <th className="py-1.5 text-right font-semibold">Status</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                      {credentialRows.map((item) => {
+                        const exempt = "exemptByAccS" in item && (item as { exemptByAccS?: boolean }).exemptByAccS;
+                        return (
+                          <tr key={`${item.kind}-${item.id}`}>
+                            <td className="py-1.5 pr-2 font-medium">{item.label}</td>
+                            <td className="max-w-[220px] truncate py-1.5 pr-2 text-slate-500" title={item.subtitle}>{item.subtitle}</td>
+                            <td className="whitespace-nowrap py-1.5 pr-2">{exempt ? "Covered by ACC(S)" : formatDisplayDate(item.expiryDate)}</td>
+                            <td className="py-1.5 text-right">
+                              <span className={cn("whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-semibold", STATUS_PILL[item.status])}>
+                                {getHealthStatusLabel(item)}
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                </>
+              ) : (
+                <p className="py-4 text-center text-xs text-slate-500">No licence, rating or medical records linked.</p>
+              )}
+            </CardContent>
+          </Card>
+
+          {/* ── Personal details ── */}
+          <Card className="rounded-2xl lg:col-span-2">
+            <SectionTitle icon={UserRound}>Personal details</SectionTitle>
+            <CardContent className="px-3 pb-3 sm:px-4 sm:pb-4">
+              <dl>
+                <DetailRow label="Email" value={profile.email} />
+                <DetailRow label="Mobile" value={profile.mobile} />
+                <DetailRow label="Emergency contact" value={profile.emergency_contact} />
+                <DetailRow label="Date of birth" value={profile.date_of_birth ? formatDisplayDate(profile.date_of_birth) : null} />
+                <DetailRow label="Gender" value={profile.gender} />
+                <DetailRow label="Date of joining" value={profile.date_of_joining ? formatDisplayDate(profile.date_of_joining) : null} />
+                <DetailRow label="Department" value={profile.department} />
+                <DetailRow label="Address" value={profile.address} />
+                {kolkataJoining ? <DetailRow label="Joined Kolkata" value={formatDisplayDate(kolkataJoining)} /> : null}
+                <DetailRow label="Licence no." value={licenseHealth.licenseNumber || detail("atc_license_number")} />
+                <DetailRow label="Highest rating" value={licenseHealth.highestRating || null} />
+                <DetailRow label="Ratings held" value={ratingsHeld || detail("unit_endorsements")} />
+                <DetailRow label="ELPA" value={elpaValue} />
+                <DetailRow label="Medical" value={medicalValue} />
+                <DetailRow label="Last medical" value={trainingText("med_last_date") ? formatDisplayDate(trainingText("med_last_date")) : null} />
+                <DetailRow label="OJTI" value={ojtiValue} />
+                <DetailRow label="Examiner" value={examinerValue} />
+                {detail("security_clearance_status") ? <DetailRow label="Security clearance" value={detail("security_clearance_status")} /> : null}
+                {training?.trainee_unit ? <DetailRow label="Trainee unit" value={String(training.trainee_unit)} /> : null}
+              </dl>
             </CardContent>
           </Card>
         </section>

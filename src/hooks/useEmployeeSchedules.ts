@@ -164,7 +164,14 @@ export function useEmployeeSchedules(
     employeeCode?: string,
     startDate?: string,
     endDate?: string,
-    { includeUnpublished = false }: { includeUnpublished?: boolean } = {}
+    {
+        includeUnpublished = false,
+        enabled = true,
+    }: {
+        includeUnpublished?: boolean;
+        /** Hold the query back, e.g. until the employee code and dates are known. Defaults to true. */
+        enabled?: boolean;
+    } = {}
 ) {
     const queryClient = useQueryClient();
     // Employee-portal callers hide unpublished future months; supervisor pages
@@ -301,13 +308,18 @@ export function useEmployeeSchedules(
                 a.duty_date.localeCompare(b.duty_date)
             );
         },
-        enabled: !!employeeCode,
+        enabled: !!employeeCode && enabled,
     });
 }
 
 // Convenience hook: get schedule for the current logged-in user
-export function useMySchedule(employeeId?: string, startDate?: string, endDate?: string) {
-    return useEmployeeSchedules(employeeId, startDate, endDate);
+export function useMySchedule(
+    employeeId?: string,
+    startDate?: string,
+    endDate?: string,
+    options: { enabled?: boolean } = {},
+) {
+    return useEmployeeSchedules(employeeId, startDate, endDate, options);
 }
 
 // Trigger the edge function to fetch schedules from Google Sheets

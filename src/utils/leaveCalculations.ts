@@ -106,6 +106,15 @@ const COMP_OFF_ELIGIBLE_DUTY = new Set([
   "SUN+NO",
 ]);
 
+/**
+ * True when working this duty code on a closed holiday earns a comp-off: the
+ * same rule the register and the CH-duty derivation apply.  A day off (clear
+ * off, leave, training, not available) earns none; a night off still does.
+ */
+export function isCompOffEligibleDutyCode(code: unknown): boolean {
+  return COMP_OFF_ELIGIBLE_DUTY.has(normalizeDutyCode(code));
+}
+
 function normalizeDutyCode(value: unknown): string {
   if (typeof value !== "string") return "";
   return value.replace(/\s+/g, "").toUpperCase();

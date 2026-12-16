@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef } from "react";
+import { Fragment, useCallback, useMemo, useRef } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import {
@@ -8,6 +8,7 @@ import {
   type RosterPerson,
 } from "@/lib/rosterGrid";
 import { STICKY_COLUMN_SHADOW, STICKY_CORNER_SHADOW, STICKY_HEADER_SHADOW } from "@/lib/stickyShadow";
+import { ROSTER_TYPE as T } from "@/components/roster/typography";
 import { cn } from "@/lib/utils";
 import RosterComingSoon from "@/components/roster/RosterComingSoon";
 
@@ -32,6 +33,28 @@ interface Props {
 const STICKY_HEAD = `sticky top-0 z-20 bg-muted ${STICKY_HEADER_SHADOW}`;
 const STICKY_UNIT = `sticky left-0 z-10 bg-background ${STICKY_COLUMN_SHADOW}`;
 const STICKY_CORNER = `sticky left-0 top-0 z-30 bg-muted ${STICKY_CORNER_SHADOW}`;
+
+/**
+ * The Unit column stays as wide as two units written together ("UBN+UKJ").  A
+ * longer label wraps onto more lines and makes its row taller instead of
+ * widening the column.
+ */
+const UNIT_WIDTH = "w-[5rem] min-w-[5rem] max-w-[5rem] [overflow-wrap:anywhere]";
+
+/** Lets a label such as "UGT+UKE+UBN+UKJ" wrap after each "+" and "&". */
+function UnitLabel({ label }: { label: string }) {
+  const parts = label.split(/(?<=[+&])/);
+  return (
+    <>
+      {parts.map((part, index) => (
+        <Fragment key={index}>
+          {part}
+          {index < parts.length - 1 ? <wbr /> : null}
+        </Fragment>
+      ))}
+    </>
+  );
+}
 
 function PersonCell({
   person,
@@ -66,20 +89,20 @@ function PersonCell({
         person.isMe && "bg-primary/10 ring-1 ring-primary",
       )}
     >
-      <p className={cn("font-medium leading-tight", person.isMe && "text-primary")}>
+      <p className={cn("font-medium", T.body, person.isMe && "text-primary")}>
         {person.name || person.raw}
       </p>
       <div className="flex flex-wrap gap-1">
         {person.timeWindow && (
-          <span className="font-mono text-[10px] text-muted-foreground">{person.timeWindow}</span>
+          <span className={cn("font-mono tabular-nums text-muted-foreground", T.meta)}>{person.timeWindow}</span>
         )}
         {person.flags.map((flag) => (
-          <Badge key={flag} variant="outline" className="h-3.5 px-1 text-[9px] font-semibold">
+          <Badge key={flag} variant="outline" className={cn("h-4 px-1", T.tag)}>
             {flag}
           </Badge>
         ))}
         {person.isOffTeam && (
-          <Badge variant="secondary" className="h-3.5 px-1 text-[9px] font-semibold">
+          <Badge variant="secondary" className={cn("h-4 px-1", T.tag)}>
             {person.team}
           </Badge>
         )}
@@ -89,7 +112,7 @@ function PersonCell({
           <Badge
             key={unit}
             variant="outline"
-            className="h-3.5 max-w-[7rem] truncate border-violet-400 px-1 text-[9px] font-medium text-violet-700 dark:border-violet-600 dark:text-violet-300"
+            className={cn("h-4 max-w-[7rem] truncate border-violet-400 px-1 text-violet-700 dark:border-violet-600 dark:text-violet-300", T.tag)}
           >
             also {unit}
           </Badge>
@@ -133,12 +156,12 @@ function SectionTable({
 
   return (
     <div>
-      <p className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <p className={cn("px-1 pb-1 text-muted-foreground", T.section)}>
         {section.title}
       </p>
 
       {/* Only the table scrolls sideways — the page itself never does. */}
-      <div className="overflow-x-auto rounded-lg border border-border/80 shadow-sm bg-card">
+      <div className="isolate overflow-x-auto rounded-lg border border-border/80 shadow-sm bg-card">
         <table className="w-full border-separate border-spacing-0 text-xs">
           <thead>
             <tr>
@@ -146,7 +169,8 @@ function SectionTable({
                 scope="col"
                 className={cn(
                   STICKY_CORNER,
-                  "min-w-[6.5rem] border-b border-r px-2 py-1.5 text-left font-semibold",
+                  UNIT_WIDTH,
+                  "border-b border-r px-2 py-1.5 text-left font-semibold",
                 )}
               >
                 Unit
@@ -171,6 +195,7 @@ function SectionTable({
                   scope="row"
                   className={cn(
                     STICKY_UNIT,
+                    UNIT_WIDTH,
                     "border-b border-r px-2 py-1.5 text-left align-top font-semibold",
                     // The zebra stripe has to be repeated here: a sticky cell
                     // paints its own background and would otherwise show the
@@ -180,7 +205,7 @@ function SectionTable({
                     "[tr:nth-child(even)>&]:bg-[hsl(var(--roster-stripe))]",
                   )}
                 >
-                  {row.label}
+                  <UnitLabel label={row.label} />
                 </th>
 
                 {row.cells.map((cell, index) => {
@@ -189,12 +214,18 @@ function SectionTable({
                   if (cell.covered) return null;
 
                   const spans = cell.rowSpan > 1;
+                  // A covering cell whose sectors are not next to each other in
+                  // the sheet cannot be drawn as a span, so it says what it
+                  // covers instead.
+                  const coversLabel =
+                    cell.covers && cell.covers.length > 1 ? cell.covers.join(" + ") : null;
 
                   return (
                     <td
                       key={section.columns[index].key}
                       rowSpan={cell.rowSpan}
-                      title={spans ? `Covers ${cell.covers?.join(" + ") ?? ""}` : undefined}
+                      colSpan={cell.colSpan}
+                      title={coversLabel ? `Covers ${coversLabel}` : undefined}
                       className={cn(
                         "border-b border-r px-1.5 py-1 align-top last:border-r-0",
                         // A controller covering two sectors is the sheet's
@@ -215,6 +246,11 @@ function SectionTable({
                               registerMe={registerMe}
                             />
                           ))}
+                          {!spans && coversLabel ? (
+                            <p className={cn("text-muted-foreground", T.meta)}>
+                              Covers {coversLabel}
+                            </p>
+                          ) : null}
                         </div>
                       )}
                     </td>
@@ -244,7 +280,7 @@ function PeopleBand({
 
   return (
     <div className={cn("rounded-lg border border-border/80 shadow-xs px-2 py-1.5", tone)}>
-      <p className="pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <p className={cn("pb-1 text-muted-foreground", T.section)}>
         {title} · {people.length}
       </p>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
@@ -303,7 +339,7 @@ function CommandBand({
                   </div>
                 )}
                 {band.notes.map((note) => (
-                  <p key={note} className="text-[11px] text-muted-foreground">
+                  <p key={note} className={cn("text-muted-foreground", T.meta)}>
                     also {note}
                   </p>
                 ))}
@@ -334,7 +370,7 @@ function NoteBand({
 
   return (
     <div className="rounded-lg border border-amber-300 bg-amber-50 px-2 py-1.5 dark:border-amber-900 dark:bg-amber-950/30">
-      <p className="pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <p className={cn("pb-1 text-muted-foreground", T.section)}>
         {label}
       </p>
       <ul className="space-y-0.5">
@@ -401,7 +437,7 @@ export default function RosterGrid({ model, search }: Props) {
       {/* The one question most people open this page to answer. */}
       {myPlacements.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 px-2 py-1.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-primary">You</span>
+          <span className={cn("text-primary", T.section)}>You</span>
           {myPlacements.map((placement) => (
             <button
               key={placement.key}

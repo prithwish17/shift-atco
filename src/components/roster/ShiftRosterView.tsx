@@ -7,7 +7,10 @@ import {
   ChevronRight,
   LayoutGrid,
   List,
+  Moon,
   Search,
+  Sun,
+  Sunset,
   Users,
   X,
 } from "lucide-react";
@@ -23,6 +26,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import RosterGrid from "@/components/roster/RosterGrid";
 import RosterComingSoon, { ROSTER_COMING_SOON_MESSAGE } from "@/components/roster/RosterComingSoon";
 import RosterProvisionalNotice from "@/components/roster/RosterProvisionalNotice";
+import { ROSTER_TYPE as T } from "@/components/roster/typography";
 import { useAuth } from "@/contexts/AuthContext";
 import { FIRST_HALF_LAST_DAY, useRosterVisibility } from "@/hooks/useRosterPublication";
 import { useShiftRoster } from "@/hooks/useShiftRoster";
@@ -71,16 +75,44 @@ interface Props {
 }
 
 /**
- * One accent for every shift — the same primary colour that marks the selected
- * date — so the highlight reads as "selected", not as a colour code to learn.
+ * Each shift is recognisable before its name is read: sun, sunset, moon, each
+ * on a soft tint.  The tint stays on the icon only — "selected" is always the
+ * primary colour, so the two never get confused.
  */
-const SHIFT_ACCENT = {
-  activeBorder: "border-primary",
-  activeBg: "bg-primary/5",
-  activeRing: "ring-2 ring-primary/20",
-  badgeActive: "bg-primary text-primary-foreground",
-  badgeInactive: "bg-muted text-muted-foreground",
+const SHIFT_STYLE: Record<ShiftCode, { chip: string }> = {
+  M: { chip: "bg-amber-500/15 text-amber-600 dark:text-amber-400" },
+  A: { chip: "bg-orange-500/15 text-orange-600 dark:text-orange-400" },
+  N: { chip: "bg-indigo-500/15 text-indigo-600 dark:text-indigo-300" },
 };
+
+function ShiftIcon({ code, className }: { code: ShiftCode; className?: string }) {
+  const Icon = code === "M" ? Sun : code === "A" ? Sunset : Moon;
+  return <Icon className={className} aria-hidden />;
+}
+
+/** "0700 – 1300" → "07:00–13:00". */
+function formatShiftWindow(window: string) {
+  return window.replace(/(\d{2})(\d{2})/g, "$1:$2").replace(/\s*–\s*/, "–");
+}
+
+/** Marks the shift that is running right now. */
+function NowTag({ className }: { className?: string }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1 rounded-full bg-emerald-500 px-1.5 py-0.5 uppercase tracking-wider text-white shadow-sm",
+        T.tag,
+        className,
+      )}
+    >
+      <span className="relative flex h-1.5 w-1.5">
+        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white/80" />
+        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-white" />
+      </span>
+      Now
+    </span>
+  );
+}
 
 /** Panel tone, kept muted so the names stay the loudest thing on screen. */
 const SHIFT_TONE = {
@@ -106,19 +138,19 @@ function MemberRow({ member }: { member: ShiftRosterMember }) {
   return (
     <li className="flex items-start justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-muted/60">
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium leading-tight">{member.name || "—"}</p>
+        <p className={cn("truncate font-medium", T.body)}>{member.name || "—"}</p>
         {member.duty && (
-          <p className="truncate text-xs text-muted-foreground leading-tight">{member.duty}</p>
+          <p className={cn("truncate text-muted-foreground", T.meta)}>{member.duty}</p>
         )}
       </div>
       <div className="flex shrink-0 items-center gap-1">
         {member.isOffTeam && (
-          <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-medium">
+          <Badge variant="outline" className={cn("h-5 px-1.5", T.tag)}>
             {member.team}
           </Badge>
         )}
         {member.position && (
-          <Badge variant="secondary" className="h-5 max-w-[7rem] truncate px-1.5 text-[10px] font-medium">
+          <Badge variant="secondary" className={cn("h-5 max-w-[7rem] truncate px-1.5", T.tag)}>
             {member.position}
           </Badge>
         )}
@@ -132,7 +164,7 @@ function MemberSection({ title, members }: { title: string; members: ShiftRoster
 
   return (
     <div className="border-t pt-2">
-      <p className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <p className={cn("px-2 pb-1 text-muted-foreground", T.section)}>
         {title} · {members.length}
       </p>
       <ul className={MEMBER_GRID}>
@@ -176,23 +208,23 @@ function ShiftPanel({
           <div className="flex min-w-0 items-center gap-2.5">
             <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", tone.dot)} aria-hidden />
             <div className="min-w-0">
-              <p className="truncate text-base font-semibold leading-tight">{slot.name} shift</p>
-              <p className="text-xs text-muted-foreground leading-tight">{slot.window}</p>
+              <p className={cn("truncate", T.hero)}>{slot.name} shift</p>
+              <p className={cn("mt-0.5 tabular-nums text-muted-foreground", T.meta)}>{formatShiftWindow(slot.window)}</p>
             </div>
           </div>
 
           {/* The team is derived, never chosen — it is the headline of the panel. */}
           <div className="flex shrink-0 items-center gap-2">
             <div className="text-right">
-              <p className="text-[10px] uppercase tracking-wide text-muted-foreground leading-tight">
+              <p className={cn("mb-0.5 text-muted-foreground", T.section)}>
                 On duty
               </p>
               {teams.length > 0 ? (
-                <p className={cn("rounded-md px-2 py-0.5 text-base font-bold leading-tight", tone.badge)}>
+                <p className={cn("rounded-md px-2 py-0.5", T.title, tone.badge)}>
                   Team {teams.join(" / ")}
                 </p>
               ) : (
-                <p className="text-sm text-muted-foreground">No team</p>
+                <p className={cn("text-muted-foreground", T.body)}>No team</p>
               )}
             </div>
           </div>
@@ -207,7 +239,7 @@ function ShiftPanel({
           </div>
         ) : (
           <>
-            <p className="px-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <p className={cn("px-2 text-muted-foreground", T.section)}>
               <Users className="mr-1 inline h-3 w-3" />
               {onDutyCount} on duty
             </p>
@@ -333,6 +365,60 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
     return () => cancelAnimationFrame(frame);
   }, [selectedDate, anchorDate]);
 
+  // Which shift is running now.  The night shift runs past midnight, so between
+  // 00:00 and 07:00 it is still the previous date's night.  Ticks each minute so
+  // the tag moves on at a shift change without a reload.
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const liveShift = useMemo(() => {
+    const code = getCurrentShiftCode(now);
+    const date = code === "N" && now.getHours() < 7 ? addDays(now, -1) : now;
+    return { code, isoDate: format(date, "yyyy-MM-dd") };
+  }, [now]);
+  const isLiveShift = (code: ShiftCode) => liveShift.isoDate === selectedDate && liveShift.code === code;
+
+  // The compact bar appears once the picker has scrolled up under the app's own
+  // header, so the date and shift being looked at are never out of sight.
+  const consoleRef = useRef<HTMLDivElement>(null);
+  const [headerOffset, setHeaderOffset] = useState(56);
+  const [showCompactBar, setShowCompactBar] = useState(false);
+  // Centred over the roster, not the window, so it clears the sidebar.
+  const rootRef = useRef<HTMLDivElement>(null);
+  const [barCenter, setBarCenter] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const measure = () => {
+      const rect = root.getBoundingClientRect();
+      setBarCenter(Math.round(rect.left + rect.width / 2));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    window.addEventListener("resize", measure);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", measure);
+    };
+  }, []);
+  useEffect(() => {
+    const header = document.querySelector("header");
+    const offset = header ? Math.round(header.getBoundingClientRect().height) : 56;
+    setHeaderOffset(offset);
+
+    const target = consoleRef.current;
+    if (!target) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setShowCompactBar(!entry.isIntersecting && entry.boundingClientRect.top < offset),
+      { rootMargin: `-${offset}px 0px 0px 0px` },
+    );
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, []);
+
   const goToToday = () => {
     setAnchorDate(today);
     setSelectedDate(format(today, "yyyy-MM-dd"));
@@ -341,9 +427,7 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
   return (
     // `crisp-borders` is not a layout hook — it lifts the dark theme's border
     // tokens for this page so the grid's 1px rules stay visible (see index.css).
-    <div className="crisp-borders space-y-3">
-      <RosterProvisionalNotice />
-
+    <div ref={rootRef} className="crisp-borders space-y-3">
       {/* ── Title (Only when not rendered in DashboardLayout header) ── */}
       {!hideHeaderTitle && (
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -361,280 +445,287 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
         </div>
       )}
 
-      {/* ── Redesigned Unified Selection & Control Console ── */}
-      <Card className="overflow-hidden border-border/80 shadow-sm">
-        <CardContent className="space-y-2.5 p-2.5 sm:p-3.5">
-          {/* Row 1: 7-Day Week Carousel */}
-          <div className="flex items-center">
-            {/* Left: 7-Day Strip with < and > week navigation */}
-            <div className="flex items-center gap-1 sm:gap-1.5 flex-1 min-w-0">
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="h-8 w-8 sm:h-9 sm:w-9 shrink-0 rounded-lg border-border/80 hover:bg-muted"
-                onClick={() => setAnchorDate((current) => addDays(current, -7))}
-                aria-label="Previous week"
-                title="Previous week"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </Button>
+      {/* ── Compact bar: keeps the date and shift in view once the picker
+            has scrolled away.  Fixed rather than sticky: the layout's <main>
+            is overflow:auto, which stops sticky from following the page. ── */}
+      <button
+        type="button"
+        onClick={() => consoleRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}
+        tabIndex={showCompactBar ? 0 : -1}
+        aria-hidden={!showCompactBar}
+        style={{ top: headerOffset + 8, left: barCenter }}
+        className={cn(
+          "fixed z-30 flex max-w-[calc(100vw-1.5rem)] -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-border/60 bg-background/95 px-3 py-1.5 shadow-md backdrop-blur transition-all duration-200",
+          T.body,
+          showCompactBar ? "translate-y-0 opacity-100" : "pointer-events-none -translate-y-2 opacity-0",
+        )}
+        title="Back to the date and shift picker"
+      >
+          <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />
+          <span className="font-semibold tabular-nums">{format(selectedDateObj, "EEE d MMM")}</span>
+          <span className="h-3 w-px bg-border" />
+          <ShiftIcon code={activeSlot.code} className="h-3.5 w-3.5" />
+          <span className="font-semibold">{activeSlot.name}</span>
+          <span className="rounded-full bg-primary/10 px-1.5 py-px font-semibold text-primary">
+            Team {shiftTeams[activeSlot.code].join(" / ") || "—"}
+          </span>
+          {isLiveShift(activeSlot.code) && <NowTag />}
+      </button>
 
-              <div className="flex-1 min-w-0 overflow-x-auto pb-0.5">
-                <div className="grid grid-cols-7 min-w-[380px] sm:min-w-0 gap-1 sm:gap-1.5">
-                  {dayStrip.map((date) => {
-                    const dateKey = format(date, "yyyy-MM-dd");
-                    const isSelected = dateKey === selectedDate;
-                    const marksToday = isToday(date);
-
-                    return (
-                      <button
-                        key={dateKey}
-                        ref={isSelected ? selectedDayRef : undefined}
-                        type="button"
-                        onClick={() => setSelectedDate(dateKey)}
-                        className={cn(
-                          "group relative flex flex-col items-center justify-center rounded-lg border py-1 sm:py-1.5 px-0.5 text-center transition-all duration-150 cursor-pointer select-none",
-                          isSelected
-                            ? "border-primary bg-primary text-primary-foreground shadow-2xs shadow-primary/25 ring-1 ring-primary/20"
-                            : marksToday
-                            ? "border-primary/60 bg-primary/5 text-foreground hover:bg-primary/10 hover:border-primary"
-                            : "border-border/70 bg-card/60 hover:border-border hover:bg-muted/50 text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        <span
-                          className={cn(
-                            "text-[9px] sm:text-[10px] font-bold uppercase tracking-wider",
-                            isSelected ? "text-primary-foreground/90" : "text-muted-foreground group-hover:text-foreground",
-                          )}
-                        >
-                          {format(date, "EEE")}
-                        </span>
-                        <span
-                          className={cn(
-                            "my-0.5 text-sm sm:text-base font-bold leading-none",
-                            isSelected ? "text-primary-foreground" : "text-foreground",
-                          )}
-                        >
-                          {format(date, "d")}
-                        </span>
-                        <span
-                          className={cn(
-                            "text-[9px] sm:text-[10px] font-medium",
-                            isSelected ? "text-primary-foreground/80" : "text-muted-foreground/75",
-                          )}
-                        >
-                          {format(date, "MMM")}
-                        </span>
-                        {marksToday && (
-                          <span className="absolute top-0.5 right-1 flex h-1.5 w-1.5 items-center justify-center" title="Today">
-                            <span className={cn("h-1 w-1 rounded-full", isSelected ? "bg-white" : "bg-primary")} />
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="icon"
-                className="h-8 w-8 sm:h-9 sm:w-9 shrink-0 rounded-lg border-border/80 hover:bg-muted"
-                onClick={() => setAnchorDate((current) => addDays(current, 7))}
-                aria-label="Next week"
-                title="Next week"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </Button>
-            </div>
-
-          </div>
-
-          {/* Row 2: Search, Jump to Date, Today, View Toggle, and Actions */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pt-2 border-t border-border/60">
-            {/* Left side: Search input + match count */}
-            <div className="flex items-center gap-2 min-w-0 w-full sm:w-auto">
-              <div className="relative flex-1 sm:flex-initial sm:w-60 lg:w-72">
-                <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search name, position, unit..."
-                  className="h-8 pl-8 pr-8 text-xs sm:text-sm bg-background/80"
-                />
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => setSearch("")}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground cursor-pointer"
-                    aria-label="Clear search"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
-              {viewMode === "grid" && search.trim() && (
-                <Badge variant="secondary" className="h-7 px-2 text-xs font-medium shrink-0">
-                  {gridMatches} {gridMatches === 1 ? "match" : "matches"}
-                </Badge>
-              )}
-
-              {isFetching && !isLoading && (
-                <Badge variant="outline" className="h-7 px-2 text-xs text-muted-foreground animate-pulse shrink-0">
-                  Refreshing
-                </Badge>
-              )}
-
-              {/* Off-duty summary badges in toolbar on wide screens */}
-              <div className="hidden xl:flex items-center gap-2.5 text-xs text-muted-foreground pl-1">
-                {offDuty.nightOffTeams.length > 0 && (
-                  <span className="inline-flex items-center gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-                    Night off: <span className="font-semibold text-foreground">Team {offDuty.nightOffTeams.join(", ")}</span>
-                  </span>
-                )}
-                {offDuty.clearOffTeams.length > 0 && (
-                  <span className="inline-flex items-center gap-1">
-                    <span className="h-1.5 w-1.5 rounded-full bg-slate-400" />
-                    Clear off: <span className="font-semibold text-foreground">Team {offDuty.clearOffTeams.join(", ")}</span>
-                  </span>
-                )}
-              </div>
-            </div>
-
-            {/* Right side: Popover calendar, Today button, View toggle, Actions */}
-            <div className="flex items-center justify-between sm:justify-end gap-1.5 sm:gap-2 w-full sm:w-auto shrink-0">
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8 gap-1.5 px-2.5 text-xs font-medium border-border/80 hover:bg-muted/80 shadow-2xs whitespace-nowrap shrink-0"
-                    >
-                      <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" />
-                      <span>{format(selectedDateObj, "dd MMM yyyy")}</span>
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0" align="end">
-                    <Calendar
-                      mode="single"
-                      selected={selectedDateObj}
-                      onSelect={(d) => {
-                        if (!d) return;
-                        const next = format(d, "yyyy-MM-dd");
-                        setSelectedDate(next);
-                        setAnchorDate(d);
-                      }}
-                      initialFocus
-                      className="p-3 pointer-events-auto"
-                    />
-                  </PopoverContent>
-                </Popover>
-
+      {/* ── Picker: date, then shift, then search — the order it is used in ── */}
+      <Card ref={consoleRef} className="overflow-hidden border-border/60 shadow-sm">
+        <CardContent className="space-y-3 p-3 sm:p-4">
+          {/* Month, and the two ways to jump: back to today, or any date */}
+          <div className="flex items-center justify-between gap-2">
+            <p className={cn("tracking-tight", T.title)}>
+              {format(selectedDateObj, "MMMM yyyy")}
+            </p>
+            <div className="flex items-center gap-1">
+              {!isSameDay(selectedDateObj, today) && (
                 <Button
                   type="button"
-                  variant={isSameDay(selectedDateObj, today) ? "secondary" : "outline"}
+                  variant="ghost"
                   size="sm"
-                  className="h-8 px-2.5 text-xs font-medium shadow-2xs shrink-0"
+                  className={cn("h-7 px-2 font-semibold text-primary hover:bg-primary/10 hover:text-primary", T.body)}
                   onClick={goToToday}
                 >
-                  Today
+                  Back to today
                 </Button>
-              </div>
-
-              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-                {gridModel && (
-                  <ToggleGroup
-                    type="single"
-                    value={viewMode}
-                    onValueChange={(value) => value && setViewMode(value as ViewMode)}
-                    variant="outline"
-                    size="sm"
-                    className="shrink-0 h-8 border border-border/80 rounded-lg p-0.5 bg-background shadow-2xs"
+              )}
+              <Popover>
+                <PopoverTrigger asChild>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                    aria-label="Pick a date"
+                    title="Pick a date"
                   >
-                    <ToggleGroupItem
-                      value="grid"
-                      aria-label="Grid view"
-                      className="h-7 px-2 sm:px-2.5 text-xs gap-1.5 data-[state=on]:bg-muted data-[state=on]:text-foreground"
-                    >
-                      <LayoutGrid className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline font-medium">Grid</span>
-                    </ToggleGroupItem>
-                    <ToggleGroupItem
-                      value="list"
-                      aria-label="List view"
-                      className="h-7 px-2 sm:px-2.5 text-xs gap-1.5 data-[state=on]:bg-muted data-[state=on]:text-foreground"
-                    >
-                      <List className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline font-medium">List</span>
-                    </ToggleGroupItem>
-                  </ToggleGroup>
-                )}
+                    <CalendarDays className="h-4 w-4" />
+                  </Button>
+                </PopoverTrigger>
+                <PopoverContent className="w-auto p-0" align="end">
+                  <Calendar
+                    mode="single"
+                    selected={selectedDateObj}
+                    onSelect={(d) => {
+                      if (!d) return;
+                      setSelectedDate(format(d, "yyyy-MM-dd"));
+                      setAnchorDate(d);
+                    }}
+                    initialFocus
+                    className="p-3 pointer-events-auto"
+                  />
+                </PopoverContent>
+              </Popover>
+            </div>
+          </div>
 
-                {actions && (
-                  <div className="shrink-0">
-                    {actions({ isoDate: selectedDate, shift: activeSlot.name })}
+          {/* Week strip — fits the card, so there is nothing to scroll */}
+          <div className="flex items-center gap-1 sm:gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+              onClick={() => setAnchorDate((current) => addDays(current, -7))}
+              aria-label="Previous week"
+              title="Previous week"
+            >
+              <ChevronLeft className="h-4 w-4" />
+            </Button>
+
+            <div className="grid min-w-0 flex-1 grid-cols-7 gap-0.5 sm:gap-1.5">
+              {dayStrip.map((date) => {
+                const dateKey = format(date, "yyyy-MM-dd");
+                const isSelected = dateKey === selectedDate;
+                const marksToday = isToday(date);
+
+                return (
+                  <button
+                    key={dateKey}
+                    ref={isSelected ? selectedDayRef : undefined}
+                    type="button"
+                    onClick={() => setSelectedDate(dateKey)}
+                    aria-pressed={isSelected}
+                    aria-label={`${format(date, "EEEE d MMMM")}${marksToday ? ", today" : ""}`}
+                    className={cn(
+                      "flex min-w-0 select-none flex-col items-center rounded-xl py-1.5 transition-colors duration-150",
+                      isSelected
+                        ? "bg-primary text-primary-foreground shadow-sm shadow-primary/30"
+                        : "text-foreground hover:bg-muted",
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        "font-semibold uppercase tracking-wider",
+                        T.meta,
+                        isSelected ? "text-primary-foreground/80" : "text-muted-foreground",
+                      )}
+                    >
+                      {format(date, "EEEEE")}
+                      <span className="hidden sm:inline">{format(date, "EEE").slice(1)}</span>
+                    </span>
+                    <span className={cn("tabular-nums", T.hero)}>
+                      {format(date, "d")}
+                    </span>
+                    {/* Today is a dot, so it never competes with the selection */}
+                    <span
+                      className={cn(
+                        "mt-0.5 h-1 w-1 rounded-full",
+                        marksToday ? (isSelected ? "bg-primary-foreground" : "bg-primary") : "bg-transparent",
+                      )}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8 shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+              onClick={() => setAnchorDate((current) => addDays(current, 7))}
+              aria-label="Next week"
+              title="Next week"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </Button>
+          </div>
+
+          {/* Shift — icon, time and team on every tile, and which one is running */}
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-2" role="radiogroup" aria-label="Shift">
+            {SHIFT_SLOTS.map((slot) => {
+              const isSelected = selectedShift === slot.code;
+              const teamLabel = shiftTeams[slot.code].join(" / ") || "—";
+              const live = isLiveShift(slot.code);
+
+              return (
+                <button
+                  key={slot.code}
+                  type="button"
+                  role="radio"
+                  aria-checked={isSelected}
+                  onClick={() => setSelectedShift(slot.code)}
+                  aria-label={`${slot.name} shift, ${formatShiftWindow(slot.window)}, Team ${teamLabel}${live ? ", on now" : ""}`}
+                  className={cn(
+                    "relative flex min-w-0 select-none flex-col items-start gap-1 rounded-xl border p-1.5 text-left transition-all duration-150 sm:p-2.5",
+                    isSelected
+                      ? "border-primary bg-primary/[0.06] shadow-sm ring-1 ring-primary/30"
+                      : "border-border/60 bg-card hover:border-border hover:bg-muted/40",
+                  )}
+                >
+                  <div className="flex w-full items-center gap-1 sm:gap-1.5">
+                    <span
+                      className={cn(
+                        "flex h-5 w-5 shrink-0 items-center justify-center rounded-md sm:h-6 sm:w-6 sm:rounded-lg",
+                        SHIFT_STYLE[slot.code].chip,
+                      )}
+                    >
+                      <ShiftIcon code={slot.code} className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                    </span>
+                    <span className={cn("truncate tracking-tight", T.title)}>{slot.name}</span>
+                    {live && <NowTag className="ml-auto hidden sm:inline-flex" />}
                   </div>
-                )}
-              </div>
+                  <div className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                    <span
+                      className={cn(
+                        "rounded-md px-1.5 py-0.5 font-semibold",
+                        T.meta,
+                        isSelected ? "bg-primary text-primary-foreground" : "bg-muted text-foreground/80",
+                      )}
+                    >
+                      Team {teamLabel}
+                    </span>
+                  </div>
+                  {/* On a phone the tag sits on the corner, out of the name's way */}
+                  {live && <NowTag className="absolute -top-1.5 right-1.5 sm:hidden" />}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Search and view — the least used, so last and quietest */}
+          <div className="flex items-center gap-2">
+            <div className="relative min-w-0 flex-1 sm:max-w-sm">
+              <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search name, position, unit…"
+                className="h-9 rounded-full border-transparent bg-muted/60 pl-8 pr-8 text-xs md:text-xs shadow-none focus-visible:border-border focus-visible:bg-background"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground"
+                  aria-label="Clear search"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {viewMode === "grid" && search.trim() && (
+              <Badge variant="secondary" className={cn("h-7 shrink-0 rounded-full px-2.5 font-medium", T.body)}>
+                {gridMatches} {gridMatches === 1 ? "match" : "matches"}
+              </Badge>
+            )}
+
+            {isFetching && !isLoading && (
+              <Badge variant="outline" className={cn("h-7 shrink-0 animate-pulse rounded-full px-2.5 text-muted-foreground", T.body)}>
+                Refreshing
+              </Badge>
+            )}
+
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              {gridModel && (
+                <ToggleGroup
+                  type="single"
+                  value={viewMode}
+                  onValueChange={(value) => value && setViewMode(value as ViewMode)}
+                  className="h-9 gap-0.5 rounded-full bg-muted/60 p-1"
+                  aria-label="View"
+                >
+                  <ToggleGroupItem
+                    value="grid"
+                    aria-label="Grid view"
+                    className="h-7 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm"
+                  >
+                    <LayoutGrid className="h-3.5 w-3.5" />
+                    <span className={cn("hidden font-medium sm:inline", T.body)}>Grid</span>
+                  </ToggleGroupItem>
+                  <ToggleGroupItem
+                    value="list"
+                    aria-label="List view"
+                    className="h-7 gap-1.5 rounded-full px-2.5 text-xs text-muted-foreground data-[state=on]:bg-background data-[state=on]:text-foreground data-[state=on]:shadow-sm"
+                  >
+                    <List className="h-3.5 w-3.5" />
+                    <span className={cn("hidden font-medium sm:inline", T.body)}>List</span>
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              )}
+
+              {actions && <div className="shrink-0">{actions({ isoDate: selectedDate, shift: activeSlot.name })}</div>}
             </div>
           </div>
         </CardContent>
       </Card>
-
-      {/* ── Shift selector, directly above the roster it controls ── */}
-      <div className="grid grid-cols-3 gap-1 sm:gap-1.5">
-        {SHIFT_SLOTS.map((slot) => {
-          const config = SHIFT_ACCENT;
-          const isSelected = selectedShift === slot.code;
-          const teamLabel = shiftTeams[slot.code].join(" / ") || "—";
-
-          return (
-            <button
-              key={slot.code}
-              type="button"
-              onClick={() => setSelectedShift(slot.code)}
-              aria-label={`${slot.name} shift, Team ${teamLabel}`}
-              className={cn(
-                "relative flex flex-col items-center justify-center rounded-lg border py-1.5 px-1 sm:px-1.5 text-center transition-all duration-150 cursor-pointer select-none",
-                isSelected
-                  ? cn("border-2 shadow-2xs", config.activeBorder, config.activeBg, config.activeRing)
-                  : "border-border/70 bg-card/60 hover:border-border hover:bg-muted/40 text-muted-foreground hover:text-foreground",
-              )}
-            >
-              <div className="flex items-center gap-1">
-                <span className={cn("text-xs sm:text-sm font-bold tracking-tight", isSelected ? "text-foreground" : "text-foreground/90")}>
-                  {slot.name}
-                </span>
-              </div>
-              <span
-                className={cn(
-                  "mt-0.5 rounded px-1.5 py-0.2 text-[10px] sm:text-[11px] font-semibold transition-colors truncate max-w-full",
-                  isSelected ? config.badgeActive : config.badgeInactive,
-                )}
-              >
-                Team {teamLabel}
-              </span>
-            </button>
-          );
-        })}
-      </div>
 
       {/* ── The selected shift roster panel ── */}
       {rosterUnpublished ? (
         <Card>
           <CardContent className="flex flex-col items-center gap-2 py-10 text-center">
             <Hourglass className="h-6 w-6 text-amber-500" />
-            <p className="text-sm font-medium">
+            <p className={cn("font-medium", T.title)}>
               {monthHalfPublished
                 ? `Only the 1st–${FIRST_HALF_LAST_DAY}th of the ${format(selectedDateObj, "MMMM yyyy")} roster is published so far`
                 : `The ${format(selectedDateObj, "MMMM yyyy")} roster is not published yet`}
             </p>
-            <p className="text-xs text-muted-foreground">
+            <p className={cn("text-muted-foreground", T.body)}>
               {monthHalfPublished
                 ? "The rest of the month will appear here once a supervisor publishes the full month."
                 : "It will appear here once a supervisor publishes it."}
@@ -653,7 +744,7 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
       )}
 
       {/* ── Context line ── */}
-      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1 text-xs text-muted-foreground">
+      <div className={cn("flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-1 text-muted-foreground", T.meta)}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           {offDuty.nightOffTeams.length > 0 && (
             <span className="inline-flex items-center gap-1">
@@ -685,6 +776,8 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
           {day?.source === "empty" && !search && <span>{ROSTER_COMING_SOON_MESSAGE}</span>}
         </div>
       </div>
+
+      <RosterProvisionalNotice />
     </div>
   );
 }

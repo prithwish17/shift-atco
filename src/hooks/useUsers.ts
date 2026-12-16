@@ -126,6 +126,7 @@ async function enrichProfileRecord(data: Record<string, any>) {
     "rating_synced_at",
     "trainee_unit",
     "trainee_hours_required",
+    "kolkata_joining_date",
     "raw_payload",
   ].join(", ");
 

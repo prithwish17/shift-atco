@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
 import { supabase } from "@/integrations/supabase/client";
+import { applyAlphaRemarks } from "@/lib/alphaRemarks";
 import { buildNameIndex, findUniqueNameMatch } from "@/lib/nameMatching";
 import { getRosterDateQueryValues } from "@/lib/rosterDate";
 import {
@@ -120,7 +121,11 @@ export function useShiftRoster(isoDate: string) {
     // newly-picked date is worse than a brief skeleton, and the view already
     // renders the shift/team header instantly from the rotation rule.
     queryFn: async () => {
-      const rosterRows = dropOffTeamRosterRows(await fetchRosterRowsForDate(isoDate), isoDate);
+      // The Alpha controller's real sector is written in the REMARK cell beside
+      // them; both views read it from `unit`, so it is put there first.
+      const rosterRows = applyAlphaRemarks(
+        dropOffTeamRosterRows(await fetchRosterRowsForDate(isoDate), isoDate),
+      );
       const fromRosters = buildShiftRosterFromRosters(rosterRows, isoDate);
       if (fromRosters.totalMembers > 0) return { ...fromRosters, rows: rosterRows };
 

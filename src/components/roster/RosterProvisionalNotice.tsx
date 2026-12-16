@@ -10,7 +10,7 @@ export const ROSTER_PROVISIONAL_NOTICE = {
     "This schedule is not final until it has been shared in the official WhatsApp group. Please don't rely on it as the confirmed roster.",
 };
 
-// Always shown at the top of the shift roster, on every date and shift. Not dismissible.
+// Always shown at the bottom of the shift roster, on every date and shift. Not dismissible.
 export default function RosterProvisionalNotice({ className }: { className?: string }) {
   return (
     <Alert
