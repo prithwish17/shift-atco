@@ -68,18 +68,29 @@ function isBlankRow(cells: readonly string[]): boolean {
  * (`Unit SuperVisor`, `INSTRUCTOR/EXAMINER DUTY(E)`) without breaking the import.
  */
 const COLUMN_MATCHERS = {
-    empId: ['employee id', 'emp id', 'emp_id'],
+    empId: ['employee id', 'emp id', 'emp_id', 'empid'],
     name: ['name'],
     controlling: ['controlling'],
     ojtPractical: ['ojt_practical', 'ojt practical'],
     ojtiTheory: ['ojti'],
     wsoCmd: ['wso/cmd', 'wso'],
-    instructorExaminer: ['instructor'],
-    unitSupervisor: ['supervisor'],
-    supportiveUnit: ['supportive'],
+    // The newer "ATCO Stress Calculation" export abbreviates several headers:
+    // `Inst / Exam (E)`, `Unit Sup (F)`, `Support Unit (G)`, `Grand Total`.
+    instructorExaminer: ['instructor', 'inst/exam'],
+    unitSupervisor: ['supervisor', 'unit sup'],
+    supportiveUnit: ['supportive', 'support unit'],
     alpha: ['alpha'],
-    statedTotal: ['(a+b+c+d+e)'],
+    statedTotal: ['(a+b+c+d+e)', 'grand total'],
 } as const;
+
+/**
+ * Lower-case a header and flatten its spacing. Exported workbooks wrap headers
+ * onto two lines (`Emp\nID`, `WSO / CMD\n(D)`), so line breaks and runs of
+ * spaces become one space and spaces around `/` are dropped.
+ */
+function normalizeHeader(cell: string): string {
+    return cell.toLowerCase().replace(/\s+/g, ' ').replace(/\s*\/\s*/g, '/').trim();
+}
 
 type ColumnKey = keyof typeof COLUMN_MATCHERS;
 
@@ -87,7 +98,7 @@ type ColumnKey = keyof typeof COLUMN_MATCHERS;
 const REQUIRED_COLUMNS: ColumnKey[] = ['empId', 'controlling'];
 
 function locateColumns(header: readonly string[]): Partial<Record<ColumnKey, number>> {
-    const cells = header.map((cell) => cell.trim().toLowerCase());
+    const cells = header.map(normalizeHeader);
     const found: Partial<Record<ColumnKey, number>> = {};
 
     for (const [key, fragments] of Object.entries(COLUMN_MATCHERS) as [

@@ -227,3 +227,50 @@ describe('round-trip against the real extract', () => {
         expect(index.get('10012551')!.controlling).toBe(parseDuration('37:15:00'));
     });
 });
+
+describe('ATCO Stress Calculation export (abbreviated, wrapped headers)', () => {
+    // The newer export wraps every header onto two lines and abbreviates
+    // several of them. Rows taken from the December 2026 file.
+    const header = [
+        'Sl\nNo', 'ATCO\nName', 'Emp\nID', 'Controlling\n(A)', 'OJT Practical\n(B)',
+        'Time-In\n(A+B)', 'OJTI Theo/Sim\n(C)', 'WSO / CMD\n(D)', 'Inst / Exam\n(E)',
+        'Unit Sup\n(F)', 'Support Unit\n(G)', 'Alpha\n(H)', 'Grand Total\n(A..E)+½(F..H)',
+    ];
+    const table = [
+        header,
+        ['1', 'Aakash Kumar', '10023136', '69:00', '', '69:00', '', '', '', '', '', '', '69:00'],
+        ['7', 'Abhishek Kumar', '10021938', '48:35', '', '48:35', '', '', '', '', '18:00', '21:00', '63:35'],
+        ['106', 'Jagannath Sahoo', '10012551', '12:25', '59:30', '71:55', '9:00', '', '1:30', '2:00', '', '', '83:25'],
+        ['81', 'Dheeraj Kumar', '10023201', '78:40', '', '78:40', '', '', '', '12:15', '12:00', '', '90:47'],
+    ];
+    const csv = table
+        .map((row) => row.map((cell) => (/[\n,"]/.test(cell) ? `"${cell}"` : cell)).join(','))
+        .join('\n');
+
+    it('maps every column and agrees with the Grand Total', () => {
+        const result = parseIamatcCsv(csv);
+        expect(result.ok).toBe(true);
+        expect(result.issues).toEqual([]);
+        expect(result.rows).toHaveLength(4);
+
+        const jagannath = result.rows.find((row) => row.empId === '10012551')!;
+        expect(jagannath.name).toBe('Jagannath Sahoo');
+        expect(jagannath.hours.instructorExaminer).toBe(parseDuration('1:30'));
+        expect(jagannath.hours.unitSupervisor).toBe(parseDuration('2:00'));
+        expect(jagannath.statedTotal).toBe(parseDuration('83:25'));
+    });
+
+    it('reads the same layout from a workbook', async () => {
+        const workbook = new ExcelJS.Workbook();
+        const sheet = workbook.addWorksheet('Stress Calculation');
+        table.forEach((row) => sheet.addRow(row));
+        const buffer = await workbook.xlsx.writeBuffer();
+
+        const result = await parseIamatcXlsx(buffer as ArrayBuffer);
+        expect(result.ok).toBe(true);
+        expect(result.issues).toEqual([]);
+        expect(result.rows.map((row) => row.empId)).toEqual([
+            '10023136', '10021938', '10012551', '10023201',
+        ]);
+    });
+});
