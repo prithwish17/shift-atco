@@ -46,30 +46,57 @@ const MAX_SCALE = 4;
 type DisplayTheme = "light" | "dark";
 const THEME_KEY = "roster-display-theme";
 interface Layout {
-  cols: "1" | "2";
-  /** How many status boxes sit under the left lane; the rest go right. */
-  split: number;
-  /** Status boxes in one row across both lanes instead. */
-  row: boolean;
-  /** Left lane's share of the width against the right lane's 1. */
-  ratio: number;
+  /** Units and tower side by side, or tower under the units. */
+  main: "row" | "stack";
+  /** Units lane's share of the main zone's width against tower's 1 (row). */
+  tower: number;
+  /** Extras in a column to the right, or a strip along the bottom. */
+  extra: "side" | "bottom";
+  /** Main zone's share of the width against the extras' 1 (side). */
+  share: number;
 }
 
-const LANE_RATIOS = [1, 1.4, 2];
+/** How far the main zone may be zoomed past the extras. */
+const MAX_MAIN_ZOOM = 4;
+/** Least space between side-by-side zones, in stage pixels. */
+const ZONE_GAP = 12;
+/**
+ * The extras are never drawn smaller than this fraction of the screen's
+ * shorter side per name (about 11px on a 1080p screen, 22px on 4K), so they
+ * stay readable from the room while giving the main zone every bit of room
+ * they can.
+ */
+const EXTRA_MIN_FONT_PER_HEIGHT = 1 / 80;
+/** The extras' name size before scaling (`.rd-status-name`). */
+const EXTRA_BASE_FONT = 15;
 
-/** Arrangements the fit tries, simplest first, so a tie keeps the simpler one. */
-function buildLayouts(hasLanes: boolean, boxCount: number): Layout[] {
-  const single: Layout = { cols: "1", split: 0, row: false, ratio: 1 };
-  if (!hasLanes) return [single];
-  const layouts: Layout[] = [single];
-  for (const ratio of LANE_RATIOS) {
-    layouts.push({ cols: "2", split: 0, row: true, ratio });
-    for (let split = 0; split <= boxCount; split += 1) {
-      layouts.push({ cols: "2", split, row: false, ratio });
-    }
-  }
-  return layouts;
+/**
+ * Every arrangement the fit tries.  The one that draws the main zone (units
+ * and tower) largest wins, so a wide TV, a 4:3 screen and a portrait screen
+ * each get their own best orientation.
+ */
+function buildLayouts(hasTower: boolean, hasExtras: boolean): Layout[] {
+  const mains: Pick<Layout, "main" | "tower">[] = hasTower
+    ? [
+        { main: "row", tower: 1.1 },
+        { main: "row", tower: 1.3 },
+        { main: "row", tower: 1.7 },
+        { main: "row", tower: 2.3 },
+        { main: "stack", tower: 1 },
+      ]
+    : [{ main: "stack", tower: 1 }];
+  const extras: Pick<Layout, "extra" | "share">[] = hasExtras
+    ? [
+        { extra: "bottom", share: 1 },
+        { extra: "side", share: 2.5 },
+        { extra: "side", share: 3.5 },
+        { extra: "side", share: 5 },
+        { extra: "side", share: 7 },
+      ]
+    : [{ extra: "bottom", share: 1 }];
+  return mains.flatMap((m) => extras.map((e) => ({ ...m, ...e })));
 }
+
 /** Controls fade out after this long without the mouse moving. */
 const IDLE_MS = 3500;
 /**
@@ -126,30 +153,99 @@ function useFitToBox(boxRef: RefObject<HTMLDivElement>, contentRef: RefObject<HT
     const H = box.clientHeight - 2;
     if (W < 40 || H < 40) return;
 
+    // Measured with the transform off, so rects are in the stage's own
+    // pixels.  Rects (not scrollHeight alone) are used because the main lane
+    // is zoomed, and a zoomed box's overflow is not always in scrollHeight.
+    el.style.transform = "none";
+    const lanes = Array.from(el.querySelectorAll<HTMLElement>(".rd-lane, .rd-extra")).map((lane) => ({
+      lane,
+      // Down to what is inside each cell: a name or tag running past its
+      // cell is drawn outside the table's own rect.
+      blocks: Array.from(lane.querySelectorAll<HTMLElement>("table, td *, th *, .rd-status, .rd-status-item")),
+    }));
+    // Cells and boxes that could cut a name off or let it run into the next
+    // column; any of them overflowing means the layout does not fit.
+    const cells = Array.from(el.querySelectorAll<HTMLElement>("th, td, .rd-status"));
     const measure = (scale: number) => {
       const width = W / scale;
       el.style.width = `${width}px`;
-      return { w: Math.max(width, el.scrollWidth), h: el.scrollHeight };
+      const stage = el.getBoundingClientRect();
+      let h = el.scrollHeight;
+      let w = Math.max(width, el.scrollWidth);
+      // Each zone's real extent: its own box plus anything drawn past it.
+      // Rects, because a zoomed zone does not report its overflow in
+      // scrollWidth.  Two zones touching means something would be drawn over
+      // something else, so the arrangement does not fit.
+      const extents = lanes.map(({ lane, blocks }) => {
+        const r = lane.getBoundingClientRect();
+        let { left, right, top, bottom } = r;
+        for (const block of blocks) {
+          const b = block.getBoundingClientRect();
+          // `display: contents` wrappers and <wbr> have no box (a 0×0 rect
+          // at the page origin).
+          if (!b.width && !b.height) continue;
+          left = Math.min(left, b.left);
+          right = Math.max(right, b.right);
+          top = Math.min(top, b.top);
+          bottom = Math.max(bottom, b.bottom);
+        }
+        return { left, right, top, bottom };
+      });
+      for (const e of extents) {
+        h = Math.max(h, e.bottom - stage.top);
+        w = Math.max(w, e.right - stage.left);
+        if (e.left < stage.left - 1) w = Infinity;
+      }
+      for (let a = 0; a < extents.length; a += 1) {
+        for (let b = a + 1; b < extents.length; b += 1) {
+          const p = extents[a];
+          const q = extents[b];
+          // Zones need clear air between them, not just to avoid touching.
+          if (p.left < q.right + ZONE_GAP && q.left < p.right + ZONE_GAP && p.top < q.bottom - 1 && q.top < p.bottom - 1) {
+            w = Infinity;
+          }
+        }
+      }
+      return { w, h };
     };
     const fits = (scale: number) => {
       const m = measure(scale);
       return m.w * scale <= W + 0.5 && m.h * scale <= H + 0.5;
     };
 
-    const apply = (layout: Layout) => {
-      el.dataset.cols = layout.cols;
-      el.dataset.split = String(layout.split);
-      el.dataset.row = layout.row ? "1" : "0";
-      el.style.setProperty("--rd-ratio", String(layout.ratio));
+    const setMainZoom = (zoom: number) => el.style.setProperty("--rd-main-zoom", String(zoom));
+
+    /** Largest zoom of the main zone that still fits at `scale` (0: none). */
+    const largestMainZoom = (scale: number) => {
+      const fitsAt = (zoom: number) => {
+        setMainZoom(zoom);
+        return fits(scale);
+      };
+      if (!fitsAt(1)) return 0;
+      if (fitsAt(MAX_MAIN_ZOOM)) return MAX_MAIN_ZOOM;
+      let lo = 1;
+      let hi = MAX_MAIN_ZOOM;
+      for (let i = 0; i < 10; i += 1) {
+        const mid = Math.sqrt(lo * hi);
+        if (fitsAt(mid)) lo = mid;
+        else hi = mid;
+      }
+      return lo;
     };
 
-    /** Largest scale that fits, or 0 if it cannot beat `floor`. */
-    const largestScale = (floor: number) => {
-      // One measurement rules out most arrangements: if this one cannot even
-      // match the best so far, there is no point searching it.
-      if (floor > 0 && !fits(floor)) return 0;
+    const apply = (layout: Layout) => {
+      el.dataset.main = layout.main;
+      el.dataset.extra = layout.extra;
+      el.style.setProperty("--rd-tower", String(layout.tower));
+      el.style.setProperty("--rd-extra", String(layout.share));
+    };
+
+    /** Largest scale that fits with the main zone unzoomed (0: none). */
+    const largestScale = () => {
+      setMainZoom(1);
       if (fits(MAX_SCALE)) return MAX_SCALE;
-      let lo = Math.max(MIN_SCALE, floor);
+      if (!fits(MIN_SCALE)) return 0;
+      let lo = MIN_SCALE;
       let hi = MAX_SCALE;
       // Geometric steps: scale is a ratio, and 12 halvings of 0.15–4 land
       // within half a percent.
@@ -161,23 +257,55 @@ function useFitToBox(boxRef: RefObject<HTMLDivElement>, contentRef: RefObject<HT
       return lo;
     };
 
-    // Every arrangement is tried and the one that lets the text be largest
-    // wins: one lane or two, how wide each lane is, and where each status box
-    // goes — under the left lane, under the right one, or in a row across
-    // both — so no corner of the screen is left empty while the text could be
-    // bigger.  Nothing is allowed to be cut off or overlap: a layout only
-    // counts as fitting when its full measured size fits.
-    const boxCount = el.querySelectorAll(".rd-aside-2 .rd-status").length;
-    const layouts = buildLayouts(Boolean(el.querySelector(".rd-flow")), boxCount);
-    let best = { layout: layouts[0], scale: 0 };
+    // Every arrangement is tried; the one that draws the main zone (units and
+    // tower) largest wins.  The extras are held at the smallest size that is
+    // still readable from the room, and the main zone is zoomed up into all
+    // the room that leaves.  Nothing may be cut off or overlap: an
+    // arrangement only counts when its full measured size fits.
+    const layouts = buildLayouts(Boolean(el.querySelector(".rd-lane-tower")), Boolean(el.querySelector(".rd-extra > *")));
+    const extraScale = (Math.min(W, H) * EXTRA_MIN_FONT_PER_HEIGHT) / EXTRA_BASE_FONT;
+    let best: { layout: Layout; scale: number; zoom: number; main: number } | null = null;
     for (const layout of layouts) {
       apply(layout);
-      const candidate = largestScale(best.scale);
+      const zoom = largestMainZoom(extraScale);
       // A tie keeps the earlier, simpler arrangement.
-      if (candidate > best.scale * 1.005) best = { layout, scale: candidate };
+      if (zoom && (!best || extraScale * zoom > best.main * 1.005)) {
+        best = { layout, scale: extraScale, zoom, main: extraScale * zoom };
+      }
     }
-    apply(best.layout);
-    const scale = best.scale || MIN_SCALE;
+    if (!best) {
+      // A very small window: even at that floor nothing fits, so everything
+      // shrinks together in whichever arrangement keeps it largest.
+      for (const layout of layouts) {
+        apply(layout);
+        const scale = largestScale();
+        if (!best || scale > best.scale * 1.005) best = { layout, scale, zoom: 1, main: scale };
+      }
+    }
+    const chosen = best ?? { layout: layouts[0], scale: MIN_SCALE, zoom: 1, main: MIN_SCALE };
+    apply(chosen.layout);
+    // Room left over (the main zone is often limited by width) goes to the
+    // extras: they grow while the main zone keeps exactly its size.
+    if (chosen.zoom > 1) {
+      const fitsWithMain = (scale: number) => {
+        setMainZoom(Math.max(1, chosen.main / scale));
+        return fits(scale);
+      };
+      let lo = chosen.scale;
+      let hi = chosen.main;
+      if (fitsWithMain(hi)) lo = hi;
+      else {
+        for (let i = 0; i < 9; i += 1) {
+          const mid = Math.sqrt(lo * hi);
+          if (fitsWithMain(mid)) lo = mid;
+          else hi = mid;
+        }
+      }
+      chosen.scale = lo;
+      chosen.zoom = Math.max(1, chosen.main / lo);
+    }
+    setMainZoom(chosen.zoom);
+    const scale = chosen.scale || MIN_SCALE;
 
     const m = measure(scale);
     const x = Math.max(0, (W - m.w * scale) / 2);
@@ -206,11 +334,16 @@ function useFitToBox(boxRef: RefObject<HTMLDivElement>, contentRef: RefObject<HT
     };
     const observer = new ResizeObserver(schedule);
     observer.observe(box);
+    // Text widens when a web font arrives, and `fonts.ready` can resolve
+    // before a weight first used here has even started loading; refit after
+    // every font load.
     document.fonts?.ready.then(schedule).catch(() => undefined);
+    document.fonts?.addEventListener("loadingdone", schedule);
     return () => {
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);
       observer.disconnect();
+      document.fonts?.removeEventListener("loadingdone", schedule);
     };
   }, [boxRef, fit]);
 
@@ -464,14 +597,11 @@ export default function RosterDisplayMode({
       </div>
     );
   } else if (gridModel) {
-    // The boxes are rendered in three places — under each lane and in a row
-    // below both — and the fit shows each box in exactly one of them.
+    // Main zone: command block, units, tower & support.  Extras: the status
+    // boxes and remarks, drawn smaller (see `.rd-main` in the CSS).
     body = (
       <>
         <RosterGrid model={gridModel} variant="display" aside={<RosterStatusBoxes boxes={statusBoxes} />} />
-        <div className="rd-aside rd-aside-row">
-          <RosterStatusBoxes boxes={statusBoxes} />
-        </div>
       </>
     );
   } else {

@@ -59,4 +59,13 @@ describe("buildStatusBoxes", () => {
     const boxes = buildStatusBoxes(null, group({ members: [member("RAJ/ AGM - RSR+UBN-SAR", "UBN"), member("OTHER/ SM - RSR-")] }));
     expect(box(boxes, "sar")!.entries).toEqual([{ key: "RAJ", name: "RAJ", detail: "UBN" }]);
   });
+
+  it("drops the sheet's row labels (Duty, Special) as details", () => {
+    const boxes = buildStatusBoxes(null, group({
+      onLeave: [member("RANJIT KUMAR", "", "Duty")],
+      dutyChange: [member("ABHIJIT RAY-DGM", "SPECIAL")],
+    }));
+    expect(box(boxes, "leave")!.entries[0].detail).toBeUndefined();
+    expect(box(boxes, "change")!.entries[0].detail).toBeUndefined();
+  });
 });

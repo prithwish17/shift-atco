@@ -306,23 +306,58 @@
   will-change: transform;
 }
 
-/* The two lanes sit side by side when that makes the text larger (the fit
-   decides).  Each lane keeps at least its tables' natural width, so a table
-   can never spill into its neighbour; any excess shows up in the fit's
-   measurement and the scale comes down instead. */
-.rd-stage[data-cols="2"] .rd-flow {
+/* ── Arrangement (the fit picks one; see buildLayouts) ──
+   .rd-main  = who is working where: command block, units, tower & support.
+   .rd-extra = everything else: status boxes, remarks.
+   data-main  row   → units and tower side by side (--rd-tower: units' share)
+              stack → tower under the units
+   data-extra side   → extras in a column to the right (--rd-extra: main's share)
+              bottom → extras in a strip under the main zone
+   The main zone alone is zoomed up (--rd-main-zoom) into the room the extras
+   leave, so it is always the largest thing on screen.  `zoom` (not transform)
+   so it reflows and the fit measures its real size.  Each lane keeps at least
+   its tables' natural width; a name that would not fit shows up in the fit's
+   measurement and the size comes down instead. */
+.rd-stage .rd-main {
+  zoom: var(--rd-main-zoom, 1);
+}
+.rd-stage[data-main="row"] .rd-main {
   display: flex;
   align-items: flex-start;
   gap: 20px;
 }
-.rd-stage[data-cols="2"] .rd-flow > * {
+.rd-stage[data-main="row"] .rd-lane {
   flex: 1 1 0;
-  margin-top: 0 !important;
+  min-width: min-content;
 }
-.rd-stage[data-cols="2"] .rd-flow > :first-child {
-  flex-grow: var(--rd-ratio, 1.4);
+.rd-stage[data-main="row"] .rd-lane-units {
+  flex-grow: var(--rd-tower, 1.5);
 }
-.rd-stage[data-cols="2"] .rd-flow > :empty {
+.rd-stage[data-main="stack"] .rd-main > * + * {
+  margin-top: 14px;
+}
+
+.rd-stage[data-extra="side"] .rd-flow {
+  display: flex;
+  align-items: flex-start;
+  gap: 22px;
+}
+.rd-stage[data-extra="side"] .rd-main {
+  flex: var(--rd-extra, 3) 1 0;
+  min-width: 0;
+}
+.rd-stage[data-extra="side"] .rd-extra {
+  flex: 1 1 0;
+  min-width: min-content;
+}
+.rd-stage[data-extra="bottom"] .rd-extra {
+  margin-top: 18px;
+}
+/* In a strip along the bottom the boxes sit in one row where they can. */
+.rd-stage[data-extra="bottom"] .rd-status-grid > .rd-status {
+  flex-basis: 0;
+}
+.rd-stage .rd-extra:empty {
   display: none;
 }
 
@@ -588,6 +623,9 @@
 }
 .rd-status-grid > .rd-status {
   flex: 1 1 14rem;
+  /* Never narrower than its longest name: a long name wraps the boxes onto
+     another row (and the fit shrinks the text) instead of being cut off. */
+  min-width: min-content;
 }
 
 .rd-status {
@@ -678,32 +716,35 @@
   color: hsl(var(--muted-foreground));
 }
 
-/* ── Where the status boxes go (chosen by the fit) ──
-   They are rendered under each lane and in a row below both; each box is shown
-   in exactly one place.  data-split = how many boxes sit under the left lane. */
-.rd-stage:not([data-row="1"]) .rd-aside-row,
-.rd-stage[data-row="1"] .rd-aside-1,
-.rd-stage[data-row="1"] .rd-aside-2,
-.rd-stage:not([data-split]) .rd-aside-1,
-.rd-stage[data-split="0"] .rd-aside-1 {
-  display: none;
+/* ── Main zone emphasis ── unit codes and names heavier than the extras. */
+.rd-stage .rd-main tbody th {
+  font-size: 17px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
 }
-.rd-aside-row {
-  margin-top: 12px;
+.rd-stage .rd-main p.rd-name {
+  font-size: 16px;
+  font-weight: 700;
 }
-.rd-stage[data-split="1"] .rd-aside-1 .rd-status:nth-child(n+2),
-.rd-stage[data-split="1"] .rd-aside-2 .rd-status:nth-child(-n+1) {
-  display: none;
+.rd-stage .rd-main thead th {
+  font-size: 13px;
 }
-.rd-stage[data-split="2"] .rd-aside-1 .rd-status:nth-child(n+3),
-.rd-stage[data-split="2"] .rd-aside-2 .rd-status:nth-child(-n+2) {
-  display: none;
+.rd-stage .rd-main th,
+.rd-stage .rd-main td {
+  padding-top: 7px !important;
+  padding-bottom: 7px !important;
 }
-.rd-stage[data-split="3"] .rd-aside-1 .rd-status:nth-child(n+4),
-.rd-stage[data-split="3"] .rd-aside-2 .rd-status:nth-child(-n+3) {
-  display: none;
+.rd-stage .rd-main .uppercase.tracking-wide {
+  font-size: 13px;
 }
-.rd-stage[data-split="4"] .rd-aside-1 .rd-status:nth-child(n+5),
-.rd-stage[data-split="4"] .rd-aside-2 .rd-status:nth-child(-n+4) {
-  display: none;
+
+/* The units column sizes to its longest code (OCC/ADS…) instead of the page's
+   fixed 5rem, so a code never runs into the first name. */
+.rd-stage .rd-main tbody th,
+.rd-stage .rd-main thead th:first-child {
+  width: 1%;
+  min-width: 0;
+  max-width: none;
+  white-space: nowrap;
+  overflow-wrap: normal;
 }

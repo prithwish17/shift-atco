@@ -29,11 +29,16 @@ function nameKey(name: string) {
   return name.trim().toUpperCase().replace(/\s+/g, " ");
 }
 
+const GENERIC_DETAIL = new Set(["DUTY", "SPECIAL", "LEAVE", "LEAVES", "EXTRA DUTY", "DUTY CHANGE"]);
+
 class EntryList {
   private seen = new Set<string>();
   readonly entries: StatusEntry[] = [];
 
-  add(name: string, detail?: string) {
+  add(name: string, rawDetail?: string) {
+    // "Duty", "Special" and "Leave" are the sheet's row labels, not information
+    // about the person; showing them beside every name is noise.
+    const detail = rawDetail && !GENERIC_DETAIL.has(rawDetail.trim().toUpperCase()) ? rawDetail.trim() : undefined;
     const clean = name.trim();
     if (!clean) return;
     const key = nameKey(clean);

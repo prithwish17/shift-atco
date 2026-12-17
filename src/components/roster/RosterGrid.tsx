@@ -449,12 +449,57 @@ export default function RosterGrid({ model, search, variant = "page", aside }: P
     return <RosterComingSoon />;
   }
 
+  const sectionTables = (list: typeof model.sections) =>
+    list.map((section) => (
+      <SectionTable key={section.key} section={section} search={search} registerMe={registerMe} />
+    ));
+  const notesAndUnplaced = (
+    <>
+      {model.notes.map((bucket) => (
+        <NoteBand key={bucket.key} label={bucket.label} lines={bucket.lines} search={search} />
+      ))}
+
+      {/* Never silently dropped: a position the grid does not recognise still
+          has to reach the screen, or the roster is quietly wrong. */}
+      <PeopleBand
+        title="Not placed on the grid"
+        people={model.unplaced}
+        search={search}
+        tone="border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30"
+      />
+    </>
+  );
+
+  if (variant === "display") {
+    // A wall monitor: the main zone is who is working where (command block,
+    // units, tower & support); the extras zone is everything else.  The
+    // display's fit arranges the two and sizes the main zone up.
+    return (
+      <InlineCells.Provider value>
+        <div className="rd-flow">
+          <div className="rd-main">
+            <div className="rd-lane rd-lane-units space-y-3">
+              <CommandBand bands={model.supervision} search={search} registerMe={registerMe} />
+              {sectionTables(model.sections.slice(0, 1))}
+            </div>
+            {model.sections.length > 1 && (
+              <div className="rd-lane rd-lane-tower space-y-3">{sectionTables(model.sections.slice(1))}</div>
+            )}
+          </div>
+          <div className="rd-extra space-y-3">
+            {aside}
+            {notesAndUnplaced}
+          </div>
+        </div>
+      </InlineCells.Provider>
+    );
+  }
+
   return (
-    <InlineCells.Provider value={variant === "display"}>
+    <InlineCells.Provider value={false}>
       {/* Two lanes: the command block and the main matrix, then everything
-          else.  On the page they stack; a wall monitor sets them side by side
-          when that lets the text be larger. */}
-      <div className={cn("space-y-3", variant === "display" && "rd-flow")}>
+          else.  On the page they stack. */}
+      <div className="space-y-3">
         <div className="space-y-3">
           {/* The one question most people open this page to answer. */}
           {myPlacements.length > 0 && (
@@ -475,28 +520,11 @@ export default function RosterGrid({ model, search, variant = "page", aside }: P
 
           <CommandBand bands={model.supervision} search={search} registerMe={registerMe} />
 
-          {model.sections.slice(0, 1).map((section) => (
-            <SectionTable
-              key={section.key}
-              section={section}
-              search={search}
-              registerMe={registerMe}
-            />
-          ))}
-          {aside && <div className="rd-aside rd-aside-1">{aside}</div>}
+          {sectionTables(model.sections.slice(0, 1))}
         </div>
 
         <div className="space-y-3">
-          {model.sections.slice(1).map((section) => (
-            <SectionTable
-              key={section.key}
-              section={section}
-              search={search}
-              registerMe={registerMe}
-            />
-          ))}
-
-          {aside && <div className="rd-aside rd-aside-2">{aside}</div>}
+          {sectionTables(model.sections.slice(1))}
 
           {showBands && model.chips.map((bucket) => (
             <PeopleBand
@@ -521,18 +549,7 @@ export default function RosterGrid({ model, search, variant = "page", aside }: P
             />
           ))}
 
-          {model.notes.map((bucket) => (
-            <NoteBand key={bucket.key} label={bucket.label} lines={bucket.lines} search={search} />
-          ))}
-
-          {/* Never silently dropped: a position the grid does not recognise still
-              has to reach the screen, or the roster is quietly wrong. */}
-          <PeopleBand
-            title="Not placed on the grid"
-            people={model.unplaced}
-            search={search}
-            tone="border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30"
-          />
+          {notesAndUnplaced}
         </div>
       </div>
     </InlineCells.Provider>
