@@ -1,0 +1,709 @@
+/*
+ * Shift roster — display mode (wall monitor).
+ *
+ * The roster itself is scaled by RosterDisplayMode to fit the window; the
+ * header and footer size off `--u`, a unit tied to the smaller of the window's
+ * width and height, so the whole screen keeps its proportions at any size.
+ *
+ * Two themes, one set of rules: the theme tokens (and a handful of `--rd-*`
+ * surface tokens) are redefined on the overlay, so RosterGrid picks the palette
+ * up without a className changing.  This file is not in a cascade layer, so it
+ * wins over the theme tokens in index.css.
+ */
+
+/* ── Dark: midnight and gold ── */
+.roster-display {
+  --u: min(1vw, 1.8vh);
+  --gold: 43 74% 58%;
+  --gold-soft: 43 60% 78%;
+  --gold-text: 43 74% 58%;
+
+  --background: 228 55% 7%;
+  --foreground: 40 30% 96%;
+  --card: 228 46% 10%;
+  --card-foreground: 40 30% 96%;
+  --popover: 228 46% 10%;
+  --popover-foreground: 40 30% 96%;
+  --muted: 228 40% 14%;
+  --muted-foreground: 225 18% 72%;
+  --primary: 43 74% 58%;
+  --primary-foreground: 228 55% 7%;
+  --secondary: 228 32% 22%;
+  --secondary-foreground: 40 30% 96%;
+  --border: 226 30% 25%;
+  --input: 226 30% 25%;
+  --ring: 43 74% 58%;
+  --roster-stripe: 228 46% 9%;
+
+  --rd-bg-from: hsl(228 58% 6%);
+  --rd-bg-to: hsl(228 50% 9%);
+  --rd-glow-a: hsl(43 74% 58% / 0.14);
+  --rd-glow-b: hsl(226 80% 55% / 0.16);
+  --rd-glow-c: hsl(250 70% 60% / 0.07);
+  --rd-gridline: hsl(0 0% 100% / 0.025);
+  --rd-head-from: hsl(228 40% 18%);
+  --rd-head-to: hsl(228 44% 13%);
+  --rd-table: hsl(228 46% 10% / 0.85);
+  --rd-unit: hsl(43 60% 78%);
+  --rd-tile-from: hsl(228 40% 14% / 0.9);
+  --rd-tile-to: hsl(228 46% 11% / 0.9);
+  --rd-shadow: hsl(0 0% 0% / 0.75);
+  --rd-controls: hsl(228 45% 12% / 0.82);
+  --rd-hover: hsl(0 0% 100% / 0.08);
+  --rd-title-from: hsl(40 40% 98%);
+  --rd-title-to: hsl(43 60% 78%);
+  --rd-live-fg: hsl(152 80% 80%);
+  --rd-live-bg: hsl(152 70% 40% / 0.18);
+  --rd-warn: hsl(38 92% 62%);
+
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: hsl(var(--background));
+  color: hsl(var(--foreground));
+  font-feature-settings: "cv11", "ss01", "tnum";
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ── Light: ivory, ink and gilt ── */
+.roster-display.rd-light {
+  --gold: 40 70% 47%;
+  --gold-soft: 40 55% 62%;
+  --gold-text: 36 80% 32%;
+
+  --background: 40 33% 98%;
+  --foreground: 228 45% 13%;
+  --card: 0 0% 100%;
+  --card-foreground: 228 45% 13%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 228 45% 13%;
+  --muted: 40 25% 94%;
+  --muted-foreground: 226 14% 40%;
+  --primary: 40 70% 42%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 40 25% 90%;
+  --secondary-foreground: 228 45% 13%;
+  --border: 36 18% 80%;
+  --input: 36 18% 80%;
+  --ring: 40 70% 47%;
+  --roster-stripe: 40 30% 97%;
+
+  --rd-bg-from: hsl(40 40% 99%);
+  --rd-bg-to: hsl(36 30% 95%);
+  --rd-glow-a: hsl(40 80% 60% / 0.16);
+  --rd-glow-b: hsl(220 70% 60% / 0.09);
+  --rd-glow-c: hsl(260 60% 70% / 0.05);
+  --rd-gridline: hsl(228 40% 20% / 0.035);
+  --rd-head-from: hsl(228 45% 17%);
+  --rd-head-to: hsl(228 50% 12%);
+  --rd-table: hsl(0 0% 100% / 0.92);
+  --rd-unit: hsl(228 45% 18%);
+  --rd-tile-from: hsl(0 0% 100%);
+  --rd-tile-to: hsl(40 30% 98%);
+  --rd-shadow: hsl(228 40% 20% / 0.18);
+  --rd-controls: hsl(0 0% 100% / 0.85);
+  --rd-hover: hsl(228 40% 20% / 0.06);
+  --rd-title-from: hsl(228 50% 14%);
+  --rd-title-to: hsl(228 35% 30%);
+  --rd-live-fg: hsl(152 70% 26%);
+  --rd-live-bg: hsl(152 60% 45% / 0.12);
+  --rd-warn: hsl(28 90% 38%);
+}
+
+.roster-display.rd-idle {
+  cursor: none;
+}
+
+.rd-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(60vw 45vh at 8% -10%, var(--rd-glow-a), transparent 70%),
+    radial-gradient(55vw 55vh at 105% 110%, var(--rd-glow-b), transparent 70%),
+    radial-gradient(40vw 30vh at 60% 0%, var(--rd-glow-c), transparent 70%),
+    linear-gradient(180deg, var(--rd-bg-from), var(--rd-bg-to));
+}
+
+.rd-backdrop::after {
+  /* A faint blueprint grid: texture you feel more than see. */
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(var(--rd-gridline) 1px, transparent 1px),
+    linear-gradient(90deg, var(--rd-gridline) 1px, transparent 1px);
+  background-size: calc(var(--u) * 4) calc(var(--u) * 4);
+  mask-image: radial-gradient(ellipse at center, black 40%, transparent 85%);
+}
+
+.roster-display > *:not(.rd-backdrop) {
+  position: relative;
+  z-index: 1;
+}
+
+/* ── Header ── */
+
+.rd-header {
+  /* Sized so the longest row ("Afternoon Shift", two teams) still fits with
+     room to spare at any window shape. */
+  --head-size: max(18px, calc(var(--u) * 2.6));
+  display: grid;
+  /* mark | date | shift | team | divider | clock — the side columns never
+     shrink below their text, so headlines can't run into each other. */
+  grid-template-columns: auto minmax(max-content, 1fr) auto minmax(max-content, 1fr) auto auto;
+  grid-template-rows: auto auto;
+  align-items: baseline;
+  column-gap: calc(var(--u) * 2);
+  row-gap: calc(var(--u) * 0.55);
+  padding: calc(var(--u) * 1.4) calc(var(--u) * 2.4) calc(var(--u) * 1.1);
+}
+
+/* The headline row: one size, one baseline. */
+.rd-head-value {
+  grid-row: 1;
+  font-size: var(--head-size);
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* The label row: small capitals, each directly under its headline. */
+.rd-head-label {
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.8);
+  font-size: max(11px, calc(var(--u) * 1));
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  line-height: 1.2;
+  white-space: nowrap;
+  color: hsl(var(--gold-text));
+}
+
+.rd-col-date { grid-column: 2; justify-self: start; }
+.rd-col-shift { grid-column: 3; justify-self: center; }
+.rd-col-team { grid-column: 4; justify-self: end; }
+.rd-col-clock { grid-column: 6; justify-self: end; }
+
+.rd-col-shift.rd-head-label {
+  color: hsl(var(--muted-foreground));
+  letter-spacing: 0.14em;
+}
+
+.rd-shift-mark {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  align-self: center;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: calc(var(--u) * 5.4);
+  height: calc(var(--u) * 5.4);
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 28%;
+  border: 1px solid hsl(var(--gold) / 0.35);
+  box-shadow:
+    inset 0 1px 0 hsl(0 0% 100% / 0.18),
+    0 calc(var(--u) * 0.6) calc(var(--u) * 2) calc(var(--u) * -0.6) var(--rd-shadow);
+}
+.rd-shift-M { background: linear-gradient(145deg, hsl(43 90% 58%), hsl(30 90% 45%)); color: hsl(228 55% 10%); }
+.rd-shift-A { background: linear-gradient(145deg, hsl(24 92% 58%), hsl(350 70% 45%)); color: hsl(40 30% 98%); }
+.rd-shift-N { background: linear-gradient(145deg, hsl(235 70% 62%), hsl(255 60% 35%)); color: hsl(40 30% 98%); }
+
+.rd-shift-name {
+  background: linear-gradient(180deg, var(--rd-title-from), var(--rd-title-to));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  /* Keeps the gradient's descenders inside the clip box. */
+  padding-bottom: 0.08em;
+  margin-bottom: -0.08em;
+}
+
+.rd-live {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(var(--u) * 0.45);
+  padding: calc(var(--u) * 0.35) calc(var(--u) * 0.9);
+  border-radius: 999px;
+  font-size: max(10px, calc(var(--u) * 0.95));
+  font-weight: 800;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--rd-live-fg);
+  background: var(--rd-live-bg);
+  border: 1px solid hsl(152 70% 45% / 0.45);
+}
+.rd-live-dot {
+  width: calc(var(--u) * 0.6);
+  height: calc(var(--u) * 0.6);
+  min-width: 6px;
+  min-height: 6px;
+  border-radius: 999px;
+  background: hsl(152 75% 45%);
+  animation: rd-pulse 2s infinite;
+}
+@keyframes rd-pulse {
+  0% { box-shadow: 0 0 0 0 hsl(152 80% 50% / 0.65); }
+  70% { box-shadow: 0 0 0 calc(var(--u) * 0.8) hsl(152 80% 50% / 0); }
+  100% { box-shadow: 0 0 0 0 hsl(152 80% 50% / 0); }
+}
+
+.rd-team {
+  color: hsl(var(--gold-text));
+}
+.dark .rd-team {
+  text-shadow: 0 0 calc(var(--u) * 2) hsl(var(--gold) / 0.35);
+}
+
+.rd-divider {
+  grid-column: 5;
+  grid-row: 1 / span 2;
+  width: 1px;
+  align-self: stretch;
+  background: linear-gradient(180deg, transparent, hsl(var(--gold) / 0.5), transparent);
+}
+
+.rd-clock {
+  font-weight: 300;
+}
+.rd-clock-sec {
+  font-size: 0.45em;
+  margin-left: 0.1em;
+  color: hsl(var(--muted-foreground));
+}
+
+.rd-rule {
+  height: 2px;
+  margin: 0 calc(var(--u) * 2.4);
+  background: linear-gradient(90deg, transparent, hsl(var(--gold) / 0.6) 20%, hsl(var(--gold) / 0.6) 80%, transparent);
+}
+
+/* ── The fitted roster ── */
+
+.rd-box {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: calc(var(--u) * 1.2) calc(var(--u) * 2.4) 0;
+  overflow: hidden;
+}
+
+.rd-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+  transition: opacity 300ms ease;
+  will-change: transform;
+}
+
+/* The two lanes sit side by side when that makes the text larger (the fit
+   decides).  Each lane keeps at least its tables' natural width, so a table
+   can never spill into its neighbour; any excess shows up in the fit's
+   measurement and the scale comes down instead. */
+.rd-stage[data-cols="2"] .rd-flow {
+  display: flex;
+  align-items: flex-start;
+  gap: 20px;
+}
+.rd-stage[data-cols="2"] .rd-flow > * {
+  flex: 1 1 0;
+  margin-top: 0 !important;
+}
+.rd-stage[data-cols="2"] .rd-flow > :first-child {
+  flex-grow: var(--rd-ratio, 1.4);
+}
+.rd-stage[data-cols="2"] .rd-flow > :empty {
+  display: none;
+}
+
+/* Nothing scrolls on a wall screen: the fit makes room instead. */
+.rd-stage .overflow-x-auto {
+  overflow: visible !important;
+}
+
+/* Read from across a room: names are the loudest thing in the grid, and each
+   stays on one line. */
+.rd-stage p.rd-name {
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+  line-height: 1.25;
+}
+.rd-stage td,
+.rd-stage .text-xs {
+  font-size: 14px;
+}
+.rd-stage th,
+.rd-stage td {
+  padding-top: 5px !important;
+  padding-bottom: 5px !important;
+}
+.rd-stage th.min-w-\[9rem\] {
+  min-width: 7rem;
+}
+.rd-stage tbody th {
+  white-space: nowrap;
+}
+
+/* Nothing scrolls here, so the pinned headers and their edge shadows go. */
+.rd-stage th {
+  position: static !important;
+  box-shadow: none !important;
+}
+
+.rd-stage table {
+  background: var(--rd-table);
+}
+
+.rd-stage thead th {
+  background: linear-gradient(180deg, var(--rd-head-from), var(--rd-head-to)) !important;
+  color: hsl(43 74% 62%);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.rd-stage tbody th {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--rd-unit);
+  letter-spacing: 0.03em;
+}
+
+/* WSO / CMD labels in the command block. */
+.rd-stage table th.bg-muted {
+  background: linear-gradient(180deg, var(--rd-head-from), var(--rd-head-to)) !important;
+  color: hsl(43 74% 62%);
+  letter-spacing: 0.1em;
+}
+
+.rd-stage .rounded-lg {
+  box-shadow:
+    0 0 0 1px hsl(var(--gold) / 0.14),
+    0 12px 32px -16px var(--rd-shadow);
+}
+
+/* Section headings ("Units", "Tower & support", band titles) as engraved labels. */
+.rd-stage .uppercase.tracking-wide {
+  font-size: 12px;
+  font-weight: 800;
+  color: hsl(var(--gold-text));
+  letter-spacing: 0.2em;
+}
+
+.rd-section-title {
+  margin-bottom: 0.5rem;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: hsl(var(--gold-text));
+}
+.rd-section-count {
+  margin-left: 0.35rem;
+  color: hsl(var(--muted-foreground));
+}
+
+.rd-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr));
+  gap: 0.4rem;
+}
+
+.rd-list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.6rem;
+  background: linear-gradient(180deg, var(--rd-tile-from), var(--rd-tile-to));
+  border: 1px solid hsl(var(--border));
+  box-shadow: 0 6px 18px -12px var(--rd-shadow);
+}
+.rd-list-item .text-sm {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.rd-chip {
+  flex-shrink: 0;
+  max-width: 7rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: hsl(var(--gold-text));
+  background: hsl(var(--gold) / 0.1);
+  border: 1px solid hsl(var(--gold) / 0.35);
+}
+
+.rd-empty {
+  display: flex;
+  min-width: 28rem;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 3rem 2rem;
+  text-align: center;
+}
+
+.rd-loader {
+  width: 2rem;
+  height: 2rem;
+  border-radius: 999px;
+  border: 2px solid hsl(var(--gold) / 0.2);
+  border-top-color: hsl(var(--gold));
+  animation: rd-spin 0.9s linear infinite;
+}
+@keyframes rd-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* ── Footer ── */
+
+.rd-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: calc(var(--u) * 0.6) calc(var(--u) * 2);
+  padding: calc(var(--u) * 0.9) calc(var(--u) * 2.4) calc(var(--u) * 1.1);
+  font-size: max(12px, calc(var(--u) * 1.2));
+  color: hsl(var(--muted-foreground));
+}
+.rd-foot-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4em;
+}
+.rd-foot-item b {
+  font-weight: 800;
+  color: hsl(var(--foreground));
+}
+.rd-foot-icon {
+  width: 1.1em;
+  height: 1.1em;
+}
+.rd-foot-warn {
+  color: var(--rd-warn);
+  font-weight: 700;
+}
+
+/* ── Controls ── */
+
+.rd-controls {
+  position: absolute !important;
+  left: 50%;
+  bottom: calc(var(--u) * 4);
+  z-index: 5 !important;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 999px;
+  transform: translateX(-50%);
+  background: var(--rd-controls);
+  border: 1px solid hsl(var(--gold) / 0.3);
+  box-shadow: 0 20px 50px -20px var(--rd-shadow);
+  backdrop-filter: blur(14px);
+  transition: opacity 300ms ease, transform 300ms ease;
+}
+.rd-idle .rd-controls {
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 12px);
+}
+
+.rd-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 34px;
+  min-width: 34px;
+  justify-content: center;
+  padding: 0 10px;
+  border-radius: 999px;
+  color: hsl(var(--foreground) / 0.85);
+  transition: background 150ms ease, color 150ms ease;
+}
+.rd-control:hover {
+  background: var(--rd-hover);
+  color: hsl(var(--foreground));
+}
+.rd-control-active,
+.rd-control-active:hover {
+  background: hsl(var(--gold));
+  color: hsl(228 55% 8%);
+}
+.rd-controls-sep {
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: hsl(var(--gold) / 0.3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rd-live-dot,
+  .rd-loader {
+    animation: none;
+  }
+}
+
+/* One line per person: the badge rides beside the name, never under it. */
+.rd-stage .flex-wrap:has(> p.rd-name) {
+  flex-wrap: nowrap;
+}
+.rd-stage tbody th,
+.rd-stage tbody td {
+  vertical-align: middle;
+}
+
+/* ── Status boxes: On leave · SAR rated · OPE / extra duty · Duty change ── */
+
+/* Flex, not a fixed grid: a box can never be narrower than its longest name,
+   so nothing is cut off or overlaps — a too-wide box shows up in the fit's
+   measurement and the scale comes down instead. */
+.rd-status-grid {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 12px;
+}
+.rd-status-grid > .rd-status {
+  flex: 1 1 14rem;
+}
+
+.rd-status {
+  --tone: 43 74% 58%;
+  overflow: hidden;
+  border-radius: 0.75rem;
+  border: 1px solid hsl(var(--tone) / 0.35);
+  background:
+    linear-gradient(180deg, hsl(var(--tone) / 0.1), transparent 60%),
+    var(--rd-table);
+  box-shadow:
+    inset 4px 0 0 hsl(var(--tone)),
+    0 12px 32px -16px var(--rd-shadow);
+}
+.rd-status-leave { --tone: 350 78% 60%; }
+.rd-status-sar { --tone: 152 62% 45%; }
+.rd-status-ope { --tone: 40 85% 52%; }
+.rd-status-change { --tone: 200 80% 52%; }
+.rd-light .rd-status-leave { --tone: 350 70% 48%; }
+.rd-light .rd-status-sar { --tone: 152 65% 32%; }
+.rd-light .rd-status-ope { --tone: 36 85% 40%; }
+.rd-light .rd-status-change { --tone: 205 80% 40%; }
+
+.rd-status-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 6px 16px;
+  border-bottom: 1px solid hsl(var(--tone) / 0.2);
+}
+.rd-status-icon {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  color: hsl(var(--tone));
+  background: hsl(var(--tone) / 0.15);
+}
+.rd-status-label {
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: hsl(var(--tone));
+}
+.rd-status-count {
+  margin-left: auto;
+  min-width: 30px;
+  padding: 1px 9px;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 800;
+  color: hsl(var(--background));
+  background: hsl(var(--tone));
+}
+
+.rd-status-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 22px;
+  padding: 8px 12px 10px 16px;
+}
+.rd-status-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.rd-status-name {
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+.rd-status-detail {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: hsl(var(--tone));
+}
+.rd-status-none {
+  padding: 8px 12px 10px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+}
+
+/* ── Where the status boxes go (chosen by the fit) ──
+   They are rendered under each lane and in a row below both; each box is shown
+   in exactly one place.  data-split = how many boxes sit under the left lane. */
+.rd-stage:not([data-row="1"]) .rd-aside-row,
+.rd-stage[data-row="1"] .rd-aside-1,
+.rd-stage[data-row="1"] .rd-aside-2,
+.rd-stage:not([data-split]) .rd-aside-1,
+.rd-stage[data-split="0"] .rd-aside-1 {
+  display: none;
+}
+.rd-aside-row {
+  margin-top: 12px;
+}
+.rd-stage[data-split="1"] .rd-aside-1 .rd-status:nth-child(n+2),
+.rd-stage[data-split="1"] .rd-aside-2 .rd-status:nth-child(-n+1) {
+  display: none;
+}
+.rd-stage[data-split="2"] .rd-aside-1 .rd-status:nth-child(n+3),
+.rd-stage[data-split="2"] .rd-aside-2 .rd-status:nth-child(-n+2) {
+  display: none;
+}
+.rd-stage[data-split="3"] .rd-aside-1 .rd-status:nth-child(n+4),
+.rd-stage[data-split="3"] .rd-aside-2 .rd-status:nth-child(-n+3) {
+  display: none;
+}
+.rd-stage[data-split="4"] .rd-aside-1 .rd-status:nth-child(n+5),
+.rd-stage[data-split="4"] .rd-aside-2 .rd-status:nth-child(-n+4) {
+  display: none;
+}

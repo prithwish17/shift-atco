@@ -72,6 +72,7 @@ export function AppSidebar({ role }: SidebarProps) {
   const { profile } = useUserProfile(user?.id);
   const location = useLocation();
   const currentPath = location.pathname;
+  const currentSearch = location.search;
 
   const groups = useMemo(() => navByRole[role] ?? [], [role]);
   const counts = useNavCounts(role === "supervisor");
@@ -117,9 +118,9 @@ export function AppSidebar({ role }: SidebarProps) {
 
   const isActive = useCallback(
     (item: NavItem) =>
-      matchesPath(currentPath, item.url, item.end) ||
-      (item.children ?? []).some(child => matchesPath(currentPath, child.url)),
-    [currentPath],
+      matchesPath(currentPath, item.url, item.end, currentSearch) ||
+      (item.children ?? []).some(child => matchesPath(currentPath, child.url, false, currentSearch)),
+    [currentPath, currentSearch],
   );
 
   // Reveal the group holding the current route — on navigation only, so a group
@@ -225,7 +226,7 @@ export function AppSidebar({ role }: SidebarProps) {
                 to={child.url}
                 onClick={closeMobile}
                 className={`block truncate rounded-md px-2.5 py-1 text-[12px] transition-colors ${
-                  matchesPath(currentPath, child.url)
+                  matchesPath(currentPath, child.url, false, currentSearch)
                     ? "bg-white/[0.10] font-medium text-white"
                     : "text-[#94a3b8] hover:bg-white/[0.06] hover:text-[#cbd5e1]"
                 }`}

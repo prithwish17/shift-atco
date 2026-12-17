@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { addDays, format, isSameDay, isToday, parseISO } from "date-fns";
 import {
   CalendarDays,
@@ -7,6 +9,7 @@ import {
   ChevronRight,
   LayoutGrid,
   List,
+  Monitor,
   Moon,
   Search,
   Sun,
@@ -26,6 +29,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import RosterGrid from "@/components/roster/RosterGrid";
 import RosterComingSoon, { ROSTER_COMING_SOON_MESSAGE } from "@/components/roster/RosterComingSoon";
 import RosterProvisionalNotice from "@/components/roster/RosterProvisionalNotice";
+import RosterDisplayMode from "@/components/roster/RosterDisplayMode";
 import { ROSTER_TYPE as T } from "@/components/roster/typography";
 import { useAuth } from "@/contexts/AuthContext";
 import { FIRST_HALF_LAST_DAY, useRosterVisibility } from "@/hooks/useRosterPublication";
@@ -284,6 +288,27 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
   const [selectedShift, setSelectedShift] = useState<ShiftCode>(() => getCurrentShiftCode());
   // The grid is the roster as it is actually published, so it is the default.
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
+  // Display mode: the roster full-window for a wall monitor.  Kept in the URL
+  // (`?display=1`) so a screen can be bookmarked straight into it.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const displayOpen = searchParams.get("display") === "1";
+  const setDisplayOpen = useCallback(
+    (open: boolean) => {
+      setSearchParams(
+        (params) => {
+          const next = new URLSearchParams(params);
+          if (open) next.set("display", "1");
+          else next.delete("display");
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+  // On a wall screen the roster follows the shift that is running, moving on
+  // at each shift change.  Picking a day or shift by hand turns it off.
+  const [followLive, setFollowLive] = useState(true);
 
   // On the employee portal an unpublished future month is never fetched; the
   // supervisor and WSO pages see every month.  The rotation header below is a
@@ -341,10 +366,11 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
       selectedShift,
       activeSlot.name,
       shiftTeams[selectedShift],
-      currentUserName,
+      // A wall screen is for everyone, so it never singles out whoever signed in.
+      displayOpen ? "" : currentUserName,
     );
     return model.total > 0 ? model : null;
-  }, [dayForSelectedDate, selectedDate, selectedShift, activeSlot.name, shiftTeams, currentUserName]);
+  }, [dayForSelectedDate, selectedDate, selectedShift, activeSlot.name, shiftTeams, currentUserName, displayOpen]);
 
   const gridMatches = useMemo(
     () => (gridModel && search.trim() ? countMatches(gridModel, search) : 0),
@@ -368,10 +394,20 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
   // Which shift is running now.  The night shift runs past midnight, so between
   // 00:00 and 07:00 it is still the previous date's night.  Ticks each minute so
   // the tag moves on at a shift change without a reload.
+  // Ticks on the minute (not a minute after the page opened), so at 13:00:00
+  // the wall screen moves to the Afternoon roster then, not up to 59s later.
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date()), 60_000);
-    return () => window.clearInterval(timer);
+    let timer = 0;
+    const tick = () => {
+      const current = new Date();
+      setNow(current);
+      const msToNextMinute = 60_000 - (current.getSeconds() * 1000 + current.getMilliseconds());
+      timer = window.setTimeout(tick, msToNextMinute + 50);
+    };
+    const first = new Date();
+    timer = window.setTimeout(tick, 60_000 - (first.getSeconds() * 1000 + first.getMilliseconds()) + 50);
+    return () => window.clearTimeout(timer);
   }, []);
   const liveShift = useMemo(() => {
     const code = getCurrentShiftCode(now);
@@ -379,6 +415,31 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
     return { code, isoDate: format(date, "yyyy-MM-dd") };
   }, [now]);
   const isLiveShift = (code: ShiftCode) => liveShift.isoDate === selectedDate && liveShift.code === code;
+
+  // Keyed on the shift itself, not on the clock, so it fires at a shift
+  // change rather than every minute.
+  const liveDate = liveShift.isoDate;
+  const liveCode = liveShift.code;
+  useEffect(() => {
+    if (!displayOpen || !followLive) return;
+    setSelectedDate(liveDate);
+    setAnchorDate(parseISO(liveDate));
+    setSelectedShift(liveCode);
+  }, [displayOpen, followLive, liveDate, liveCode]);
+
+  const queryClient = useQueryClient();
+  const refreshRoster = useCallback(() => {
+    queryClient.invalidateQueries({ queryKey: ["shift-roster", selectedDate] });
+  }, [queryClient, selectedDate]);
+
+  // The wall screen always opens on the shift running now and follows it from
+  // there: Morning until 13:00, Afternoon until 19:00, then Night.  Also covers
+  // arriving through the Live Board menu entry, which opens the page with
+  // `?display=1` already set.
+  const openDisplay = () => setDisplayOpen(true);
+  useEffect(() => {
+    if (displayOpen) setFollowLive(true);
+  }, [displayOpen]);
 
   // The compact bar appears once the picker has scrolled up under the app's own
   // header, so the date and shift being looked at are never out of sight.
@@ -682,6 +743,18 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
             )}
 
             <div className="ml-auto flex shrink-0 items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={openDisplay}
+                className="h-9 gap-1.5 rounded-full px-3"
+                title="Show the roster full-window on a large screen"
+              >
+                <Monitor className="h-3.5 w-3.5" />
+                <span className={cn("hidden font-medium sm:inline", T.body)}>Display</span>
+              </Button>
+
               {gridModel && (
                 <ToggleGroup
                   type="single"
@@ -778,6 +851,43 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
       </div>
 
       <RosterProvisionalNotice />
+
+      {displayOpen && (
+        <RosterDisplayMode
+          date={selectedDateObj}
+          slot={activeSlot}
+          shiftTeams={shiftTeams}
+          isLive={isLiveShift}
+          followLive={followLive}
+          onFollowLive={setFollowLive}
+          onShift={(code) => {
+            setFollowLive(false);
+            setSelectedShift(code);
+          }}
+          onShiftDay={(days) => {
+            setFollowLive(false);
+            const next = addDays(selectedDateObj, days);
+            setSelectedDate(format(next, "yyyy-MM-dd"));
+            setAnchorDate(next);
+          }}
+          onRefresh={refreshRoster}
+          onClose={() => setDisplayOpen(false)}
+          gridModel={viewMode === "grid" ? gridModel : null}
+          // Unfiltered: the page's search narrows the list, never the wall screen.
+          group={dayForSelectedDate?.groups.find((g) => g.code === selectedShift) ?? null}
+          unpublishedMessage={
+            rosterUnpublished
+              ? monthHalfPublished
+                ? `Only the 1st–${FIRST_HALF_LAST_DAY}th of the ${format(selectedDateObj, "MMMM yyyy")} roster is published so far`
+                : `The ${format(selectedDateObj, "MMMM yyyy")} roster is not published yet`
+              : null
+          }
+          offDuty={offDuty}
+          totalMembers={day ? day.totalMembers : null}
+          derivedFromSchedules={day?.source === "schedules"}
+          isFetching={isFetching}
+        />
+      )}
     </div>
   );
 }
