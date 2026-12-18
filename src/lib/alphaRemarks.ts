@@ -19,20 +19,21 @@ import type { RosterEntry } from "@/hooks/useRosters";
  * ALPHA", "UBS-URP APLHA", "UBN-A / OCC-A", or just "UBN" / "URP/UBS".  A remark
  * that is anything other than sectors ("TRAINING/RELIEVER") is left alone.
  *
- * A remark is merged down the rows of its block but only its top row is
- * scraped, so a row with no remark of its own takes the nearest one above it.
+ * A remark is merged down the rows of its block.  Which rows those are is read
+ * from the sheet's merges: the remark's own when the scrape carries it
+ * ("UKN+UKW"), and those of the Alpha cells starting beside it.
  * A controller merged over rows that carry different remarks ("UBN" on one row,
  * "OCC" on the next) covers both: "UBN+OCC".
  *
- * Night rosters have no REMARK column beside the Alpha halves, so they are
- * never touched.
+ * Night rosters (1st/2nd-half layout) have no REMARK column beside the Alpha
+ * halves, so they are never touched.
  */
 
 const SECTOR_RE = /\b(UBN|UKE|UKW|URP|UKN|UBS|UGT|UKJ|OCCN|OCC-S|OCC)\b/g;
 /** Everything a sector remark may hold besides the sectors themselves. */
 const FILLER_RE = /\b(ALPHA|APLHA|ALPAH|ALFA|ACC|A)\b/g;
-/** How far below its top row a merged remark is taken to reach. */
-const MAX_REMARK_SPAN = 3;
+/** A sector with its Alpha "A" written straight on: "UBNA", "OCCA". */
+const GLUED_A_RE = /\b(UBN|UKE|UKW|URP|UKN|UBS|UGT|UKJ|OCC)A\b/g;
 /** How many rows one merged Alpha cell is followed down. */
 const MAX_CELL_SPAN = 6;
 
@@ -66,7 +67,8 @@ function plusParts(label: string) {
  * not a sector or an Alpha marker ("TRAINING/RELIEVER").
  */
 export function parseAlphaRemark(text: string): string[] | null {
-  const value = normalize(text);
+  // "UBNA": the A written straight onto the sector.
+  const value = normalize(text).replace(GLUED_A_RE, "$1 A");
   if (!value || /\d/.test(value) || value.includes("::")) return null;
 
   const leftover = value
@@ -99,8 +101,13 @@ function resolveSector(rows: Map<string, UnitRow>, sector: string): UnitRow | nu
   return candidates[0] ?? null;
 }
 
-const isNight = (entry: RosterEntry) =>
-  /NIGHT/.test(normalize(entry.shift)) || /\bHALF\b/i.test(entry.position || "");
+/**
+ * Night's layout: RSR / ACC PLR / ACC A in 1st and 2nd halves, with no REMARK
+ * column beside them.  Told by the position, not the shift name — a tab laid
+ * out as a day roster is read as one even when its shift cell says NIGHT
+ * (Charlie's MORNING tab held the 26-Dec night duty in day layout).
+ */
+const isNight = (entry: RosterEntry) => /\bHALF\b/i.test(entry.position || "");
 
 /**
  * Rewrites the unit of every ACC Alpha controller whose REMARK cell names the
@@ -125,10 +132,15 @@ export function applyAlphaRemarks(entries: RosterEntry[]): RosterEntry[] {
   const rewrites = new Map<RosterEntry, { unit: string; rowIndex: number | null }>();
   rosters.forEach((sheet) => rewriteRoster(sheet, rewrites));
 
-  if (rewrites.size === 0) return entries;
   return entries.map((entry) => {
     const rewrite = rewrites.get(entry);
-    return rewrite ? { ...entry, unit: rewrite.unit, row_index: rewrite.rowIndex } : entry;
+    if (rewrite) return { ...entry, unit: rewrite.unit, row_index: rewrite.rowIndex };
+    // A remark is scraped with the rows its merge covers ("UKN+UKW") so the
+    // block it describes is known; it is drawn on its own row.
+    if (normalize(entry.position) === "REMARK" && plusParts(entry.unit).length > 1) {
+      return { ...entry, unit: String(entry.unit).split("+")[0].trim() };
+    }
+    return entry;
   });
 }
 
@@ -138,14 +150,22 @@ function rewriteRoster(
 ) {
   const rowOf = (entry: RosterEntry) => entry.row_index as number;
 
-  // The remark text of each row.  A remark written over two lines is scraped
-  // as two entries on one row, so they are read together.
+  // The remark of each row: its text, and the rows its merge covers.  A remark
+  // written over two lines is scraped as two entries on one row, so they are
+  // read together.
   const remarkText = new Map<number, string[]>();
+  const remarkUnit = new Map<number, string>();
   sheet.forEach((entry) => {
     if (normalize(entry.position) !== "REMARK") return;
-    const lines = remarkText.get(rowOf(entry)) || [];
+    const r = rowOf(entry);
+    const lines = remarkText.get(r) || [];
     lines.push(entry.employee_name);
-    remarkText.set(rowOf(entry), lines);
+    remarkText.set(r, lines);
+    const unit = String(entry.unit || "").trim();
+    const current = remarkUnit.get(r);
+    if (current === undefined || plusParts(unit).length > plusParts(current).length) {
+      remarkUnit.set(r, unit);
+    }
   });
   if (remarkText.size === 0) return;
 
@@ -154,35 +174,74 @@ function rewriteRoster(
     remarkRows.map((r) => [r, parseAlphaRemark(remarkText.get(r)!.join(" / "))]),
   );
 
-  /** The sectors the remark covering row `r` names: its own, else the merge above. */
-  const sectorsForRow = (r: number): string[] | null => {
-    let anchor: number | null = null;
-    for (const remarkRow of remarkRows) {
-      if (remarkRow > r) break;
-      anchor = remarkRow;
-    }
-    if (anchor === null || r - anchor >= MAX_REMARK_SPAN) return null;
-    return remarkSectors.get(anchor) ?? null;
-  };
-
-  // Each row's own label: the remark is scraped on its own row's label, and
-  // otherwise the narrowest unit anchored there is the row's (a merged cell
-  // names every row it covers).
+  // Each row's own label.  A remark names its own row first; otherwise the
+  // narrowest unit anchored there is the row's (a merged cell names every row
+  // it covers).
   const rowLabel = new Map<number, string>();
   sheet.forEach((entry) => {
-    const position = normalize(entry.position);
-    if (!ACC_POSITIONS.has(basePosition(entry.position)) && position !== "REMARK") return;
+    if (!ACC_POSITIONS.has(basePosition(entry.position))) return;
     const label = String(entry.unit || "").trim();
     if (!label) return;
     const current = rowLabel.get(rowOf(entry));
-    if (
-      position === "REMARK" ||
-      current === undefined ||
-      plusParts(label).length < plusParts(current).length
-    ) {
+    if (current === undefined || plusParts(label).length < plusParts(current).length) {
       rowLabel.set(rowOf(entry), label);
     }
   });
+  remarkUnit.forEach((unit, r) => {
+    const own = String(unit).split("+")[0].trim();
+    if (own) rowLabel.set(r, own);
+  });
+
+  /** The rows a merged cell anchored on `start` covers, from the sectors it names. */
+  const rowsSpanned = (start: number, unit: string) => {
+    const wanted = new Set(plusParts(unit));
+    const covered = [start];
+    const seen = new Set(plusParts(rowLabel.get(start) || unit));
+
+    for (let r = start + 1; r <= start + MAX_CELL_SPAN && seen.size < wanted.size; r++) {
+      const label = rowLabel.get(r);
+      if (!label) break;
+      const parts = plusParts(label);
+      if (!parts.every((part) => wanted.has(part))) break;
+      parts.forEach((part) => seen.add(part));
+      covered.push(r);
+    }
+    return covered;
+  };
+
+  // The rows each remark's block covers.  The block is drawn by the sheet's
+  // own merges: the remark's (when the scrape carried it, "UKN+UKW") and those
+  // of the Alpha cells that start on the remark's row — Rajinder merged over
+  // UKW/UKN puts Vibhat, on UKN below, in the "UBN ALPHA" block.  A block
+  // never runs into the next remark's row.  A one-row remark beside one-row
+  // cells is a block of one: the row under it is not its.
+  const alphaUnitsAt = new Map<number, string[]>();
+  sheet.forEach((entry) => {
+    if (basePosition(entry.position) !== "ACC ALPHA") return;
+    const units = alphaUnitsAt.get(rowOf(entry)) || [];
+    units.push(String(entry.unit || ""));
+    alphaUnitsAt.set(rowOf(entry), units);
+  });
+
+  const remarkFor = new Map<number, number>();
+  remarkRows.forEach((anchor, index) => {
+    const next = remarkRows[index + 1] ?? Infinity;
+    const rows = new Set<number>([anchor]);
+    [remarkUnit.get(anchor) || "", ...(alphaUnitsAt.get(anchor) || [])].forEach((unit) => {
+      rowsSpanned(anchor, unit).forEach((r) => {
+        if (r < next) rows.add(r);
+      });
+    });
+    rows.forEach((r) => {
+      if (!remarkFor.has(r)) remarkFor.set(r, anchor);
+    });
+  });
+
+  /** The sectors the remark covering row `r` names. */
+  const sectorsForRow = (r: number): string[] | null => {
+    const anchor = remarkFor.get(r);
+    return anchor === undefined ? null : remarkSectors.get(anchor) ?? null;
+  };
 
   // Unit rows of the roster, with the sheet row each starts on.
   const unitRows = new Map<string, UnitRow>();
@@ -201,29 +260,21 @@ function rewriteRoster(
     }
   });
 
-  /** The rows an Alpha cell covers: its own, then the rows its merge names. */
-  const rowsCovered = (entry: RosterEntry) => {
-    const wanted = new Set(plusParts(entry.unit));
-    const start = rowOf(entry);
-    const covered = [start];
-    const seen = new Set(plusParts(rowLabel.get(start) || entry.unit));
-
-    for (let r = start + 1; r <= start + MAX_CELL_SPAN && seen.size < wanted.size; r++) {
-      const label = rowLabel.get(r);
-      if (!label) break;
-      const parts = plusParts(label);
-      if (!parts.every((part) => wanted.has(part))) break;
-      parts.forEach((part) => seen.add(part));
-      covered.push(r);
-    }
-    return covered;
-  };
+  // A row whose every cell is merged with the next ("UBN+UKJ") still has its
+  // own label, from the remark scraped on it; register it so "UBN" resolves.
+  rowLabel.forEach((label, rowIndex) => {
+    if (plusParts(label).length !== 1) return;
+    const key = normalize(label);
+    const existing = unitRows.get(key);
+    if (!existing) unitRows.set(key, { label, rowIndex });
+    else if (existing.rowIndex === null || rowIndex < existing.rowIndex) existing.rowIndex = rowIndex;
+  });
 
   sheet.forEach((entry) => {
     if (basePosition(entry.position) !== "ACC ALPHA") return;
 
     const sectors: string[] = [];
-    rowsCovered(entry).forEach((r) => {
+    rowsSpanned(rowOf(entry), entry.unit).forEach((r) => {
       (sectorsForRow(r) || []).forEach((sector) => {
         if (!sectors.includes(sector)) sectors.push(sector);
       });

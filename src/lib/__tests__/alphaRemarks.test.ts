@@ -29,6 +29,8 @@ describe("parseAlphaRemark", () => {
     expect(parseAlphaRemark("UKW-A/UKN-A")).toEqual(["UKW", "UKN"]);
     expect(parseAlphaRemark("UBN")).toEqual(["UBN"]);
     expect(parseAlphaRemark("URP/UBS")).toEqual(["URP", "UBS"]);
+    expect(parseAlphaRemark("UBNA")).toEqual(["UBN"]);
+    expect(parseAlphaRemark("UKW A")).toEqual(["UKW"]);
   });
 
   it("leaves remarks that are not an Alpha sector alone", () => {
@@ -75,9 +77,18 @@ describe("applyAlphaRemarks", () => {
     expect(byName(applyAlphaRemarks(sheet), "MEENA").unit).toBe("UKW+UBN+OCC(S)&OCC(N)");
   });
 
-  it("leaves night rosters alone", () => {
-    const night = sheet.map((entry) => ({ ...entry, shift: "Night" }));
+  it("leaves the night layout (1st/2nd halves) alone", () => {
+    const night = sheet.map((entry) => ({
+      ...entry,
+      shift: "Night",
+      position: entry.position === "REMARK" ? entry.position : `${entry.position} (1st Half)`,
+    }));
     expect(byName(applyAlphaRemarks(night), "NAVEEN").unit).toBe("UKW+UKN");
+  });
+
+  it("reads a day-layout tab even when its shift cell says NIGHT", () => {
+    const night = sheet.map((entry) => ({ ...entry, shift: "NIGHT" }));
+    expect(byName(applyAlphaRemarks(night), "NAVEEN").unit).toBe("UBN");
   });
 
   it("does not touch another team's roster", () => {
@@ -228,6 +239,107 @@ describe("the rosters the sheets actually send", () => {
       "SATYANARAYAN KUANAR": "UBN+OCC",
       "KUMARI SANGITA PRIYADARSHINI": "OCC",
     });
+  });
+});
+
+describe("live Delta morning", () => {
+  it("finds the UBN row when every cell on it is merged with UKJ", () => {
+    const rows = [
+      row({ unit: "UKE", position: "RSR", row_index: 4 }),
+      row({ unit: "UKE+UGT", position: "ACC ALPHA", row_index: 4, employee_name: "MEENA KUMARI/ AGM - ALPHA-" }),
+      row({ unit: "UKE", position: "REMARK", row_index: 4, employee_name: "UBN APLHA" }),
+      row({ unit: "UGT", position: "RSR", row_index: 5 }),
+      row({ unit: "UBN+UKJ", position: "RSR", row_index: 6 }),
+      row({ unit: "UBN+UKJ", position: "ACC ALPHA", row_index: 6, employee_name: "SATYANK KUMAR PATHAK/ JE - ALPHA-" }),
+      row({ unit: "UBN", position: "REMARK", row_index: 6, employee_name: "UKE-OCC ALPHA" }),
+      row({ unit: "OCCN & OCC-S", position: "RSR", row_index: 8 }),
+    ];
+    const meena = applyAlphaRemarks(rows).find((entry) => entry.employee_name.startsWith("MEENA"))!;
+    expect(meena.unit).toBe("UBN");
+    expect(meena.row_index).toBe(6);
+  });
+});
+
+describe("remarks scraped with the rows they cover", () => {
+  // Charlie's afternoon tab, 30-Dec, as the scraper now sends it: each remark
+  // names the rows its merge covers, and row 7 is an extra Alpha row whose
+  // blank label took the row above's.
+  const live = (unit: string, row_index: number, employee_name: string, position = "ACC ALPHA") =>
+    row({ shift: "AFTERNOON", team: "C", unit, row_index, employee_name, position });
+  const sheet = [
+    live("UKN", 1, "R1", "RSR"),
+    live("UKW", 2, "R2", "RSR"),
+    live("UGT", 3, "R3", "RSR"),
+    live("UBS", 4, "R4", "RSR"),
+    live("UKE", 5, "R5", "RSR"),
+    live("URP", 6, "R6", "RSR"),
+    live("OCCN & OCC-S", 8, "R8", "RSR"),
+    live("UKN+UKW", 1, "GAUTAM KUMAR/ MGR - ALPHA-"),
+    live("UKN+UKW", 1, "UBNA", "REMARK"),
+    live("UGT+UBS", 3, "NAYAN PALLAV SARMAH/ AGM - ALPHA-"),
+    live("UGT+UBS", 3, "UKW A", "REMARK"),
+    live("UKE+URP", 5, "SOMA MONDAL/ JE - ADC/SMC-"),
+    live("UKE+URP", 5, "OCC A", "REMARK"),
+    live("URP", 7, "KSHITIZ DWIVEDI/ JE - ALPHA-"),
+    live("URP", 7, "UBS A", "REMARK"),
+    live("OCCN & OCC-S", 8, "RAVI KUMAR/ MGR - ADC+ACC-PLR-"),
+  ];
+
+  it("moves each block to its own remark only", () => {
+    expect(unitsOf(applyAlphaRemarks(sheet))).toEqual({
+      "GAUTAM KUMAR": "UBN",
+      "NAYAN PALLAV SARMAH": "UKW",
+      "SOMA MONDAL": "OCCN & OCC-S",
+      "KSHITIZ DWIVEDI": "UBS",
+      // The row under a one-row remark is not that remark's.
+      "RAVI KUMAR": "OCCN & OCC-S",
+    });
+  });
+
+  it("puts the remark back on its own row", () => {
+    const remarks = applyAlphaRemarks(sheet).filter((entry) => entry.position === "REMARK");
+    expect(remarks.map((entry) => entry.unit)).toEqual(["UKN", "UGT", "UKE", "URP"]);
+  });
+});
+
+describe("Charlie's MORNING tab, as the scraper sends it", () => {
+  // 26-Dec, day layout.  Remarks arrive on their top row only; the blocks come
+  // from the Alpha merges beside them.  "UBS A" sits beside one-row cells.
+  const tab = daySheet("NIGHT", [
+    ["UKE", [["MUKESH KUMAR", "UKE+UBS"], ["SUPROVA SAMAJPATI", "UKE+UBS"]], "OCC A"],
+    ["UBS", []],
+    ["UBN", [["SHALINI SINGH", "UBN"], ["SOUMYAKANTI PANDIT", "UBN"]], "UBS A"],
+    ["UKN", [["SAYAN GAYEN", "UKN+UKW"], ["VIVEK KUMAR SINGH", "UKN+UKW"]], "UKW A"],
+    ["UKW", []],
+    ["UGT", [["RAVI RAJ", "UGT+URP"], ["RUDRA PRATAP", "UGT+URP"]], "UBN A"],
+    ["URP", []],
+    ["OCCN & OCC-S", [["RAVI KUMAR", "OCCN & OCC-S"]]],
+  ]);
+
+  it("puts every block on its remark's sector", () => {
+    expect(unitsOf(applyAlphaRemarks(tab))).toEqual({
+      "MUKESH KUMAR": "OCCN & OCC-S",
+      "SUPROVA SAMAJPATI": "OCCN & OCC-S",
+      "SHALINI SINGH": "UBS",
+      "SOUMYAKANTI PANDIT": "UBS",
+      "SAYAN GAYEN": "UKW",
+      "VIVEK KUMAR SINGH": "UKW",
+      "RAVI RAJ": "UBN",
+      "RUDRA PRATAP": "UBN",
+      "RAVI KUMAR": "OCCN & OCC-S",
+    });
+  });
+
+  it("does not hand a one-row remark to the row under it", () => {
+    const out = applyAlphaRemarks(
+      daySheet("AFTERNOON", [
+        ["UKE", [["SOMA MONDAL", "UKE+URP"]], "OCC A"],
+        ["URP", [["KSHITIZ DWIVEDI", "URP"]], "UBS A"],
+        ["OCCN & OCC-S", [["RAVI KUMAR", "OCCN & OCC-S"]]],
+      ]),
+    );
+    expect(unitsOf(out)["RAVI KUMAR"]).toBe("OCCN & OCC-S");
+    expect(unitsOf(out)["KSHITIZ DWIVEDI"]).toBe("UBS");
   });
 });
 

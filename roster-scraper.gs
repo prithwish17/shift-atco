@@ -183,6 +183,7 @@ function parseDayShift(sheet, meta, results) {
 
   const layout = dayLayout_(sheet);
   const scan = readGrid_(sheet, layout.lastColumn);
+  carryAlphaRowLabels_(scan, layout);
 
   scan.grid.forEach(function (row, r) {
     const unit = row[0];
@@ -205,13 +206,45 @@ function parseDayShift(sheet, meta, results) {
     // sheet belongs to the block, not to a list of sectors.  Beside ACC A it
     // names the sector that block's Alpha controllers work; the webapp moves
     // them there (src/lib/alphaRemarks.ts).
+    //
+    // A remark merged down a short block (the Alpha remarks, two or three rows)
+    // carries the rows it covers, "UKN+UKW", so the webapp knows exactly which
+    // Alpha cells it describes; the webapp folds it back onto its own row
+    // before drawing it.  A long merge (a note down the side of the sheet)
+    // stays on its own row.
     if (layout.remark !== null) {
-      extractCols_(scan, r, [layout.remark], "REMARK", results, meta, { anchorOnly: true });
+      extractCols_(scan, r, [layout.remark], "REMARK", results, meta, { maxSpan: REMARK_MAX_SPAN });
     }
   });
 
   extractRange(sheet, "A32:A45", "Extra Duty", "SPECIAL", results, meta);
   extractRange(sheet, "A46:A65", "Duty Change", "SPECIAL", results, meta);
+}
+
+/** The longest REMARK merge that is still a block's own remark. */
+var REMARK_MAX_SPAN = 4;
+
+/**
+ * A row added to the ACC block for an extra Alpha controller is sometimes left
+ * without a unit label (Charlie's afternoon tab: "KSHITIZ DWIVEDI │ UBS A" on a
+ * row whose column D is blank).  A blank label skips the row, so that
+ * controller never reached the app.  Such a row takes the label of the ACC row
+ * above it; the remark beside it still says which sector it really is.
+ */
+function carryAlphaRowLabels_(scan, layout) {
+  const cols = layout.alpha.concat(layout.remark === null ? [] : [layout.remark]);
+  for (let r = 1; r < scan.grid.length; r++) {
+    if (scan.grid[r][0] && scan.grid[r][0].toString().trim()) continue;
+    const above = scan.grid[r - 1][0];
+    if (!above || !isAccUnit(above)) continue;
+    const filled = cols.some(function (c) {
+      const cell = scan.grid[r][c];
+      return cell && cell.toString().trim() !== "";
+    });
+    if (!filled) continue;
+    scan.grid[r][0] = above;
+    scan.unitAt[r] = above;
+  }
 }
 
 /** The day layout used when a tab's header row cannot be read. */
@@ -249,11 +282,20 @@ function dayLayout_(sheet) {
     return null;
   };
 
-  const rsr = group(function (l) { return /\bRSR\b/.test(l); });
-  const plr = group(function (l) { return /\bPLR\b/.test(l); });
+  let rsr = group(function (l) { return /\bRSR\b/.test(l); });
+  let plr = group(function (l) { return /\bPLR\b/.test(l); });
   const alpha = group(function (l) { return /^ACC (A|ALPHA)$/.test(l); });
   const remark = group(function (l) { return /^REMARKS?$/.test(l); });
-  if (!rsr || !plr || !alpha || !remark) return DEFAULT_DAY_LAYOUT;
+  if (!rsr || !alpha || !remark) return DEFAULT_DAY_LAYOUT;
+
+  // Delta's afternoon tab leaves the ACC PLR header blank, so RSR seems to run
+  // up to ACC A.  RSR is two columns on every tab; the rest is ACC PLR.
+  if (!plr) {
+    const between = rsr.filter(function (c) { return c < alpha[0]; });
+    if (between.length < 3) return DEFAULT_DAY_LAYOUT;
+    rsr = between.slice(0, 2);
+    plr = between.slice(2);
+  }
 
   const remarkCol = remark[0];
   const duty = [];
@@ -423,16 +465,19 @@ function unitForCell_(scan, r, c) {
  * Emits the named columns of one grid row, resolving merges as it goes.
  *
  * `opts.anchorOnly` keeps the cell on its own row's label instead of naming
- * every row a merge covers.  Used for the REMARK column, where a note merged
- * down the side of the sheet belongs to the block, not to a list of sectors.
+ * every row a merge covers.  `opts.maxSpan` does the same only for merges
+ * longer than that many rows: used for the REMARK column, where a short merge
+ * is a block's remark and a long one a note down the side of the sheet.
  */
 function extractCols_(scan, r, cols, pos, targetArray, meta, opts) {
-  const anchorOnly = opts && opts.anchorOnly;
+  const maxSpan = opts && opts.maxSpan;
 
   cols.forEach(function (c) {
     const cell = scan.grid[r][c];
     if (!cell || cell.toString().trim() === "") return;
 
+    const span = scan.spans[r + ',' + c] || 1;
+    const anchorOnly = (opts && opts.anchorOnly) || (maxSpan && span > maxSpan);
     const unit = anchorOnly ? scan.unitAt[r] : unitForCell_(scan, r, c);
 
     cell.toString().split('\n').forEach(function (n) {
