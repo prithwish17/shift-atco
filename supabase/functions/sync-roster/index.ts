@@ -18,7 +18,24 @@ type RosterRecord = {
   position:      string
   /** Row the cell was read from, so the grid can reproduce the sheet's order. */
   row_index:     number | null
+  /** A1 range the cell occupies, merges included ("K13:K16"). */
+  cell_range?:   string | null
 }
+
+/** "J13" or "K13:K16"; anything else is not a cell reference and is dropped. */
+const CELL_RANGE_RE = /^[A-Z]{1,3}\d{1,4}(:[A-Z]{1,3}\d{1,4})?$/
+
+const toCellRange = (value: unknown): string | null =>
+  typeof value === 'string' && CELL_RANGE_RE.test(value.trim()) ? value.trim() : null
+
+/**
+ * True when a write failed only because `rosters.cell_range` does not exist
+ * yet — the function deployed ahead of its migration.  The write is retried
+ * without the column rather than failing the whole sync.
+ */
+const missingCellRangeColumn = (error: { message?: string; code?: string } | null) =>
+  Boolean(error && /cell_range/.test(error.message ?? '') &&
+    (error.code === 'PGRST204' || error.code === '42703' || /column/i.test(error.message ?? '')))
 
 // Normalise shift values to title-case ("NIGHT" → "Night") so queries
 // and the frontend work consistently regardless of the API's casing.
@@ -254,6 +271,8 @@ async function fetchTeamRosterOnce(
       // Absent from supervision and special rows, and from any deployment older
       // than the merge-aware scraper — stored as NULL rather than guessed.
       row_index:     Number.isInteger(row.row_index) ? row.row_index : null,
+      // Where the cell sits in the sheet; NULL from older scraper deployments.
+      cell_range:    toCellRange(row.cell_range),
     })
   }
 
@@ -437,12 +456,19 @@ Deno.serve(async (req) => {
 
       // 2. Write the fresh roster.  Nothing has been removed yet, so if this
       //    throws the previous data is still intact.
-      const { error: insErr, count } = await supabase
-        .from('rosters')
-        .upsert(dedupedRecords, {
+      const upsertRosters = (rows: RosterRecord[]) =>
+        supabase.from('rosters').upsert(rows, {
           count: 'exact',
           onConflict: 'date,shift,team,employee_name,unit,position',
         })
+
+      let { error: insErr, count } = await upsertRosters(dedupedRecords)
+      if (missingCellRangeColumn(insErr)) {
+        console.warn('[sync-roster] rosters.cell_range is missing — apply 20261218120000_roster_cell_range.sql. Writing without it.')
+        ;({ error: insErr, count } = await upsertRosters(
+          dedupedRecords.map(({ cell_range: _omit, ...rest }) => rest),
+        ))
+      }
 
       if (insErr) throw insErr
       totalRows = count ?? dedupedRecords.length

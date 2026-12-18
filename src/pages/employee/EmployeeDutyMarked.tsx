@@ -16,6 +16,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useUserProfile } from '@/hooks/useUsers';
 import { useMySchedule, DUTY_DESCRIPTIONS } from '@/hooks/useEmployeeSchedules';
 import { useMyRoster } from '@/hooks/useRosters';
+import { dutyUnit } from '@/lib/alphaRemarks';
 import { toIsoRosterDate } from '@/lib/rosterDate';
 
 // Reverse chronological timeline starting from Tomorrow (+1) and going back into past.
@@ -27,6 +28,8 @@ interface RosterDuty {
     shift: string;
     team: string;
     unit: string;
+    /** ACC Alpha: the sectors the REMARK beside the cell names. */
+    remark_unit?: string | null;
     position: string;
 }
 
@@ -293,7 +296,7 @@ export default function EmployeeDutyMarked() {
                                                 {entry.duties.length > 0 ? (
                                                     <div className="space-y-1">
                                                         {entry.duties.map((duty, idx) => {
-                                                            const assignment = [duty.unit, duty.position].filter(Boolean).join(' · ');
+                                                            const assignment = [dutyUnit(duty), duty.position].filter(Boolean).join(' · ');
                                                             const dutyKey = `${entry.key}-${idx}`;
                                                             const isExpanded = expandedDuties.has(dutyKey);
 

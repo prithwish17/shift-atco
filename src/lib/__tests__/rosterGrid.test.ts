@@ -754,3 +754,103 @@ describe("countMatches", () => {
     expect(countMatches(model, "")).toBe(0);
   });
 });
+
+describe("the ACC block drawn from sheet cells", () => {
+  const cell = (
+    unit: string,
+    position: string,
+    employee_name: string,
+    cell_range: string,
+  ): RosterEntry => ({
+    date: "2026-12-19",
+    shift: "Afternoon",
+    team: "B",
+    unit,
+    position,
+    employee_name,
+    row_index: Number(cell_range.match(/\d+/)![0]) - 13,
+    cell_range,
+  });
+
+  // Bravo's AFTERNOON tab, 19-Dec: two ACC A cells of different heights start
+  // on the UBN row, and Naveen sits under the taller one's neighbour.
+  const bravo = [
+    cell("UBN", "RSR", "BIBHAS SARKAR/ JGM - RSR+UBN-", "E13"),
+    cell("UGT", "RSR", "PARIKHIT DAS/ JGM - RSR+UBN-SAR", "E14"),
+    cell("UKN", "RSR", "DEEPAK KUMAR SAHA/ DGM - RSR+UBN-", "E15"),
+    cell("UKW", "RSR", "FAZAL RAHIM KHAN/ AGM - RSR+UBN-", "E16"),
+    cell("UBN+UGT", "ACC ALPHA", "SUPROVA SAMAJPATI/ JE - ALPHA-", "J13:J14"),
+    cell("UBN+UGT+UKN+UKW", "ACC ALPHA", "DIPBENDU SARKAR/ JE - ALPHA-", "K13:K16"),
+    cell("UKN+UKW", "ACC ALPHA", "NAVEEN KUMAR YADAV/ JE - ALPHA-", "J15:J16"),
+    cell("UBN", "REMARK", "UBN-A", "L13:L14"),
+    cell("UKN", "REMARK", "UKW-A/UKN-A", "L15:L16"),
+  ];
+
+  const units = (entries: RosterEntry[]) =>
+    buildRosterGrid(entries, "2026-12-19", "A", "Afternoon").sections.find((s) => s.key === "units")!;
+  const at = (section: ReturnType<typeof units>, rowLabel: string, columnKey: string) => {
+    const gridRow = section.rows.find((r) => r.label === rowLabel)!;
+    return gridRow.cells[section.columns.findIndex((c) => c.key === columnKey)];
+  };
+
+  it("keeps the sheet's rows and columns", () => {
+    const section = units(bravo);
+    expect(section.rows.map((r) => r.label)).toEqual(["UBN", "UGT", "UKN", "UKW"]);
+    expect(section.columns.map((c) => c.key)).toEqual([
+      "rsr@5", "rsr@6", "rsr@7", "rsr@8", "rsr@9", "acc-alpha@10", "acc-alpha@11", "remark@12",
+    ]);
+  });
+
+  it("gives every cell its own box, as tall as in the sheet", () => {
+    const section = units(bravo);
+    expect(at(section, "UBN", "acc-alpha@10").people.map((p) => p.name)).toEqual(["SUPROVA SAMAJPATI"]);
+    expect(at(section, "UBN", "acc-alpha@10").rowSpan).toBe(2);
+    expect(at(section, "UBN", "acc-alpha@11").people.map((p) => p.name)).toEqual(["DIPBENDU SARKAR"]);
+    expect(at(section, "UBN", "acc-alpha@11").rowSpan).toBe(4);
+    // Not hidden under Dipbendu's merge.
+    expect(at(section, "UKN", "acc-alpha@10").people.map((p) => p.name)).toEqual(["NAVEEN KUMAR YADAV"]);
+    expect(at(section, "UKN", "acc-alpha@11").covered).toBe(true);
+  });
+
+  it("spans each remark over its block, on its own row", () => {
+    const section = units(bravo);
+    expect(at(section, "UBN", "remark@12").people[0].name).toBe("UBN-A");
+    expect(at(section, "UBN", "remark@12").rowSpan).toBe(2);
+    expect(at(section, "UKN", "remark@12").people[0].name).toBe("UKW-A/UKN-A");
+  });
+
+  it("draws horizontal merges as wide cells", () => {
+    const section = units([
+      ...bravo,
+      cell("OCCN & OCC-S", "RSR", "MILAN KANTI MANDAL/ AGM - OCC+ACC-PLR-", "E17:F17"),
+    ]);
+    expect(at(section, "OCCN & OCC-S", "rsr@5").colSpan).toBe(2);
+    expect(at(section, "OCCN & OCC-S", "rsr@6").covered).toBe(true);
+  });
+
+  it("keeps a row whose cells are all merged with the next, and its remark", () => {
+    const section = units([
+      cell("UGT", "RSR", "K.IBUNGOTON SINGHA/ AGM - RSR+UBN-", "E13"),
+      cell("UBN+UKJ", "RSR", "JOGENDRA NATH SINGH/ JGM - RSR+UBN-", "E14:E15"),
+      cell("UBN+UKJ", "ACC ALPHA", "SATYANK KUMAR PATHAK/ JE - ALPHA-", "J14:J15"),
+      cell("UBN", "REMARK", "UKE-OCC ALPHA", "L14:L15"),
+      cell("OCCN & OCC-S", "RSR", "MILAN KANTI MANDAL/ AGM - OCC+ACC-PLR-", "E16"),
+    ]);
+    expect(section.rows.map((r) => r.label)).toEqual(["UGT", "UBN", "UKJ", "OCCN & OCC-S"]);
+    expect(section.rows[1].cells.find((c) => c.people[0]?.name === "UKE-OCC ALPHA")?.rowSpan).toBe(2);
+  });
+
+  it("leaves a row the sheet left unlabelled blank", () => {
+    const section = units([
+      cell("URP", "RSR", "MITHILESH KUMAR RAJAK/ SM - RSR+UBN-", "E13"),
+      cell("URP", "ACC ALPHA", "KSHITIZ DWIVEDI/ JE - ALPHA-", "J14"),
+      cell("URP", "REMARK", "UBS A", "L14"),
+    ]);
+    expect(section.rows.map((r) => r.label)).toEqual(["URP", ""]);
+  });
+
+  it("falls back to the label layout for rows synced without cells", () => {
+    const legacy = bravo.map(({ cell_range: _omit, ...rest }) => rest);
+    expect(units(legacy).columns.some((c) => c.covering)).toBe(true);
+  });
+});

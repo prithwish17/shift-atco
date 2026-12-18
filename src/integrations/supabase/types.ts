@@ -2353,6 +2353,7 @@ export type Database = {
       }
       rosters: {
         Row: {
+          cell_range: string | null
           created_at: string | null
           date: string
           employee_name: string
@@ -2364,6 +2365,7 @@ export type Database = {
           unit: string
         }
         Insert: {
+          cell_range?: string | null
           created_at?: string | null
           date: string
           employee_name: string
@@ -2375,6 +2377,7 @@ export type Database = {
           unit: string
         }
         Update: {
+          cell_range?: string | null
           created_at?: string | null
           date?: string
           employee_name?: string
