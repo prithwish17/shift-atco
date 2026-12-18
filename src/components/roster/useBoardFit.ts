@@ -1,5 +1,25 @@
 import { useLayoutEffect, type RefObject } from "react";
 
+// Compare the wrapped text at the same font size. A short status list can
+// share one column, leaving the rest of the row for remarks and training.
+function fitDetails(strip: HTMLElement) {
+  strip.dataset.layout = "row";
+  if (!strip.querySelector(".rd-note") || !strip.querySelector(".rd-status section + section")) return;
+  let shortest = strip.offsetHeight;
+  let width = "";
+  strip.dataset.layout = "stack";
+  for (const candidate of ["32%", "38%", "26%", "44%", "50%"]) {
+    strip.style.setProperty("--status-width", candidate);
+    const height = strip.offsetHeight;
+    if (height < shortest && strip.scrollWidth <= strip.clientWidth) {
+      shortest = height;
+      width = candidate;
+    }
+  }
+  if (width) strip.style.setProperty("--status-width", width);
+  else strip.dataset.layout = "row";
+}
+
 // Measure the actual tables, including merged cells and wrapped names. The
 // stage's flex children keep their intrinsic minimum height even under pressure.
 export function useBoardFit(ref: RefObject<HTMLDivElement>, content: unknown) {
@@ -30,6 +50,8 @@ export function useBoardFit(ref: RefObject<HTMLDivElement>, content: unknown) {
 
       const matrices = Array.from(stage.querySelectorAll<HTMLElement>("table"));
       matrices.forEach(table => table.style.removeProperty("font-size"));
+      const strip = stage.querySelector<HTMLElement>(".rd-other");
+      if (strip) strip.dataset.layout = "row";
       let best = 0;
       let layout = layouts[0];
       for (const candidate of layouts) {
@@ -41,6 +63,14 @@ export function useBoardFit(ref: RefObject<HTMLDivElement>, content: unknown) {
       }
       if (tables) tables.style.gridTemplateColumns = layout;
       stage.style.fontSize = best + "px";
+      if (strip) {
+        fitDetails(strip);
+        // Reinvest any height saved by stacking in the main roster.
+        if (strip.dataset.layout === "stack") {
+          best = maximize(stage, best, limit);
+          fitDetails(strip);
+        }
+      }
       // Use spare space independently, keeping the two matrices visually related.
       for (const table of matrices) maximize(table, best, best * 1.35);
     }
