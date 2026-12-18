@@ -40,7 +40,8 @@ class EntryList {
     // about the person; showing them beside every name is noise.
     const detail = rawDetail && !GENERIC_DETAIL.has(rawDetail.trim().toUpperCase()) ? rawDetail.trim() : undefined;
     const clean = name.trim();
-    if (!clean) return;
+    // parsePersonCell splits the spreadsheet error "#N/A" at the slash.
+    if (!clean || /^#N(?:\/A)?$/i.test(clean)) return;
     const key = nameKey(clean);
     if (this.seen.has(key)) {
       // A repeat may still know where the person sits.

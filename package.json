@@ -15,6 +15,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1038.0",
     "@aws-sdk/s3-request-presigner": "^3.1038.0",
+    "@fontsource-variable/roboto-condensed": "^5.3.1",
     "@getbrevo/brevo": "^5.0.3",
     "@hookform/resolvers": "^3.10.0",
     "@posthog/react": "^1.9.0",

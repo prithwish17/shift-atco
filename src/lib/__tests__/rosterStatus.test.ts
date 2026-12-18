@@ -55,6 +55,11 @@ describe("buildStatusBoxes", () => {
     expect(box(buildStatusBoxes(model, group({ dutyChange: [member("SWAP")] })), "change")!.entries).toHaveLength(1);
   });
 
+  it("omits spreadsheet errors from duty changes", () => {
+    const boxes = buildStatusBoxes(null, group({ dutyChange: [member("#N/A"), member("A. DAS")] }));
+    expect(box(boxes, "change")!.entries.map(entry => entry.name)).toEqual(["A. DAS"]);
+  });
+
   it("reads SAR from the rating suffix when there is no grid", () => {
     const boxes = buildStatusBoxes(null, group({ members: [member("RAJ/ AGM - RSR+UBN-SAR", "UBN"), member("OTHER/ SM - RSR-")] }));
     expect(box(boxes, "sar")!.entries).toEqual([{ key: "RAJ", name: "RAJ", detail: "UBN" }]);

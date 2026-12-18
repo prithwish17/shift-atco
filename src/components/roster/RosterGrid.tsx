@@ -1,4 +1,4 @@
-import { createContext, Fragment, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
+import { Fragment, useCallback, useMemo, useRef } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import {
@@ -27,17 +27,6 @@ import RosterComingSoon from "@/components/roster/RosterComingSoon";
 interface Props {
   model: RosterGridModel;
   search?: string;
-  /**
-   * "display" is the wall-monitor layout: a name and its badges share one line,
-   * so a cell is one line tall and the screen can be read from across a room.
-   */
-  variant?: "page" | "display";
-  /**
-   * Display only: the status boxes, shown in place of the SAR / LEAVE and
-   * Extra Duty / Duty Change bands.  Rendered at the foot of both lanes; the
-   * display's fit shows it in whichever lane balances the screen.
-   */
-  aside?: ReactNode;
 }
 
 /** Sticky layering: header row over body, unit column over cells, corner over both. */
@@ -67,9 +56,6 @@ function UnitLabel({ label }: { label: string }) {
   );
 }
 
-/** Display mode: a name and its badges share one line, so every cell stays one line tall. */
-const InlineCells = createContext(false);
-
 function PersonCell({
   person,
   search,
@@ -80,7 +66,6 @@ function PersonCell({
   /** Lets the "you" bar scroll this cell into view. */
   registerMe?: (key: string, node: HTMLDivElement | null) => void;
 }) {
-  const inline = useContext(InlineCells);
   const isMatch = search ? personMatchesSearch(person, search) : false;
 
   // Grade and rating are deliberately not rendered — the grid reads as names.
@@ -98,17 +83,16 @@ function PersonCell({
       title={title || undefined}
       className={cn(
         "rounded px-1 py-0.5",
-        inline && "flex flex-wrap items-center gap-x-1.5 gap-y-0.5",
         // The search highlight and the "you" highlight have to stay tellable
         // apart, since a search for your own name lights up both.
         isMatch && "bg-amber-200 ring-1 ring-amber-500 dark:bg-amber-500/30 dark:ring-amber-400",
         person.isMe && "bg-primary/10 ring-1 ring-primary",
       )}
     >
-      <p className={cn("font-medium", T.body, inline && "rd-name", person.isMe && "text-primary")}>
+      <p className={cn("font-medium", T.body, person.isMe && "text-primary")}>
         {person.name || person.raw}
       </p>
-      <div className={cn("flex flex-wrap gap-1", inline && "contents")}>
+      <div className="flex flex-wrap gap-1">
         {person.timeWindow && (
           <span className={cn("font-mono tabular-nums text-muted-foreground", T.meta)}>{person.timeWindow}</span>
         )}
@@ -429,8 +413,7 @@ function findMyPlacements(model: RosterGridModel) {
   return placements;
 }
 
-export default function RosterGrid({ model, search, variant = "page", aside }: Props) {
-  const showBands = variant !== "display";
+export default function RosterGrid({ model, search }: Props) {
   // Callback refs rather than a lookup by id: cells mount and unmount as the
   // date and shift change, and a stale node would scroll nowhere.
   const myNodes = useRef(new Map<string, HTMLDivElement>());
@@ -449,12 +432,59 @@ export default function RosterGrid({ model, search, variant = "page", aside }: P
     return <RosterComingSoon />;
   }
 
-  const sectionTables = (list: typeof model.sections) =>
-    list.map((section) => (
-      <SectionTable key={section.key} section={section} search={search} registerMe={registerMe} />
-    ));
-  const notesAndUnplaced = (
-    <>
+  return (
+    <div className="space-y-3">
+      {/* The one question most people open this page to answer. */}
+      {myPlacements.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 px-2 py-1.5">
+          <span className={cn("text-primary", T.section)}>You</span>
+          {myPlacements.map((placement) => (
+            <button
+              key={placement.key}
+              type="button"
+              onClick={() => scrollToMe(placement.key)}
+              className="rounded border border-primary/40 bg-background px-1.5 py-0.5 text-xs font-medium text-primary hover:bg-primary/10"
+            >
+              {placement.where}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <CommandBand bands={model.supervision} search={search} registerMe={registerMe} />
+
+      {model.sections.map((section) => (
+        <SectionTable
+          key={section.key}
+          section={section}
+          search={search}
+          registerMe={registerMe}
+        />
+      ))}
+
+      {model.chips.map((bucket) => (
+        <PeopleBand
+          key={bucket.key}
+          title={bucket.label}
+          people={bucket.people}
+          search={search}
+          tone={
+            bucket.key === "SAR"
+              ? "border-emerald-300 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/30"
+              : "border-sky-300 bg-sky-50 dark:border-sky-900 dark:bg-sky-950/30"
+          }
+        />
+      ))}
+
+      {model.special.map((bucket) => (
+        <PeopleBand
+          key={bucket.key}
+          title={bucket.label}
+          people={bucket.people}
+          search={search}
+        />
+      ))}
+
       {model.notes.map((bucket) => (
         <NoteBand key={bucket.key} label={bucket.label} lines={bucket.lines} search={search} />
       ))}
@@ -467,91 +497,6 @@ export default function RosterGrid({ model, search, variant = "page", aside }: P
         search={search}
         tone="border-amber-300 bg-amber-50 dark:border-amber-900 dark:bg-amber-950/30"
       />
-    </>
-  );
-
-  if (variant === "display") {
-    // A wall monitor: the main zone is who is working where (command block,
-    // units, tower & support); the extras zone is everything else.  The
-    // display's fit arranges the two and sizes the main zone up.
-    return (
-      <InlineCells.Provider value>
-        <div className="rd-flow">
-          <div className="rd-main">
-            <div className="rd-lane rd-lane-units space-y-3">
-              <CommandBand bands={model.supervision} search={search} registerMe={registerMe} />
-              {sectionTables(model.sections.slice(0, 1))}
-            </div>
-            {model.sections.length > 1 && (
-              <div className="rd-lane rd-lane-tower space-y-3">{sectionTables(model.sections.slice(1))}</div>
-            )}
-          </div>
-          <div className="rd-extra space-y-3">
-            {aside}
-            {notesAndUnplaced}
-          </div>
-        </div>
-      </InlineCells.Provider>
-    );
-  }
-
-  return (
-    <InlineCells.Provider value={false}>
-      {/* Two lanes: the command block and the main matrix, then everything
-          else.  On the page they stack. */}
-      <div className="space-y-3">
-        <div className="space-y-3">
-          {/* The one question most people open this page to answer. */}
-          {myPlacements.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-primary/40 bg-primary/5 px-2 py-1.5">
-              <span className={cn("text-primary", T.section)}>You</span>
-              {myPlacements.map((placement) => (
-                <button
-                  key={placement.key}
-                  type="button"
-                  onClick={() => scrollToMe(placement.key)}
-                  className="rounded border border-primary/40 bg-background px-1.5 py-0.5 text-xs font-medium text-primary hover:bg-primary/10"
-                >
-                  {placement.where}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <CommandBand bands={model.supervision} search={search} registerMe={registerMe} />
-
-          {sectionTables(model.sections.slice(0, 1))}
-        </div>
-
-        <div className="space-y-3">
-          {sectionTables(model.sections.slice(1))}
-
-          {showBands && model.chips.map((bucket) => (
-            <PeopleBand
-              key={bucket.key}
-              title={bucket.label}
-              people={bucket.people}
-              search={search}
-              tone={
-                bucket.key === "SAR"
-                  ? "border-emerald-300 bg-emerald-50 dark:border-emerald-900 dark:bg-emerald-950/30"
-                  : "border-sky-300 bg-sky-50 dark:border-sky-900 dark:bg-sky-950/30"
-              }
-            />
-          ))}
-
-          {showBands && model.special.map((bucket) => (
-            <PeopleBand
-              key={bucket.key}
-              title={bucket.label}
-              people={bucket.people}
-              search={search}
-            />
-          ))}
-
-          {notesAndUnplaced}
-        </div>
-      </div>
-    </InlineCells.Provider>
+    </div>
   );
 }

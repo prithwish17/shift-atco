@@ -1,0 +1,148 @@
+import type { GridSection, RosterGridModel, RosterPerson } from "@/lib/rosterGrid";
+import type { ShiftRosterGroup } from "@/lib/shiftRoster";
+import { buildStatusBoxes } from "@/lib/rosterStatus";
+
+function Assignment({ person }: { person: RosterPerson }) {
+  const detail = [person.timeWindow, ...person.flags, person.isOffTeam && person.team].filter(Boolean);
+  return (
+    <span className="rd-person">
+      {person.name || person.raw}
+      {detail.length > 0 && <small> {detail.join(" · ")}</small>}
+    </span>
+  );
+}
+
+export function Command({ model }: { model: RosterGridModel }) {
+  if (!model.supervision.length) return null;
+  return (
+    <div className="rd-command">
+      {model.supervision.map(band => (
+        <section key={band.key}>
+          <strong>{band.label}</strong>
+          <div>
+            {band.people.map(person => <Assignment key={person.key} person={person} />)}
+            {band.notes.map(note => <small key={note}> {note}</small>)}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+// A covering column only needs its own track when a controller is also
+// assigned in the adjacent column on at least one of the same rows.
+function compactUnits(section: GridSection): GridSection {
+  if (section.key !== "units") return section;
+  const merge = new Set<number>();
+  section.columns.forEach((column, index) => {
+    if (!column.covering || section.columns[index - 1]?.label !== column.label) return;
+    const overlap = section.rows.some(({ cells }) => {
+      const single = cells[index - 1];
+      const shared = cells[index];
+      return (single.covered || single.people.length) && (shared.covered || shared.people.length);
+    });
+    if (!overlap) merge.add(index);
+  });
+  if (!merge.size) return section;
+  return {
+    ...section,
+    columns: section.columns.filter((_, index) => !merge.has(index)),
+    rows: section.rows.map(row => ({
+      ...row,
+      cells: row.cells.flatMap((cell, index) => {
+        if (merge.has(index)) return [];
+        if (merge.has(index + 1) && !cell.people.length && !cell.covered) return [row.cells[index + 1]];
+        return [cell];
+      }),
+    })),
+  };
+}
+
+function Matrix({ section: source }: { section: GridSection }) {
+  const section = compactUnits(source);
+  const headings: { label: string; span: number }[] = [];
+  for (const column of section.columns) {
+    const last = headings[headings.length - 1];
+    if (last?.label === column.label) last.span++;
+    else headings.push({ label: column.label, span: 1 });
+  }
+  return (
+    <table data-single-alpha={section.columns.filter(column => column.group === "acc-alpha").length === 1} className={`rd-matrix rd-${section.key}`} aria-label={section.title}>
+      <thead>
+        <tr>
+          <th scope="col">{section.title}</th>
+          {headings.map(({ label, span }) => (
+            <th key={label} scope="col" colSpan={span}>{label.replace(" · ", " ")}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {section.rows.map(row => (
+          <tr key={row.key}>
+            <th scope="row">{row.label.replace(/\s*&\s*/g, " & ")}</th>
+            {row.cells.map((cell, index) => cell.covered ? null : (
+              <td
+                key={section.columns[index].key}
+                data-group={section.columns[index].group}
+                rowSpan={cell.rowSpan}
+                colSpan={cell.colSpan}
+              >
+                {cell.people.length ? cell.people.map(person => (
+                  <Assignment key={person.key} person={person} />
+                )) : <span className="rd-vacant">—</span>}
+                {cell.rowSpan === 1 && cell.covers && cell.covers.length > 1 &&
+                  <small>Covers {cell.covers.join(" + ")}</small>}
+              </td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+export default function BoardRoster({ model, group }: {
+  model: RosterGridModel | null;
+  group: ShiftRosterGroup;
+}) {
+  const status = buildStatusBoxes(model, group).filter(box => box.entries.length);
+  const other = model?.unplaced ?? [];
+  const notes = model?.notes ?? [];
+  return (
+    <>
+      {!!model?.sections.length && (
+        <div className="rd-tables">
+          {model.sections.map(section => <Matrix key={section.key} section={section} />)}
+        </div>
+      )}
+      {!model && group.members.length > 0 && (
+        <div className="rd-list">
+          {group.members.map(member => (
+            <div key={member.key}>
+              {member.name} <small>{[member.position, member.duty].filter(Boolean).join(" · ")}</small>
+            </div>
+          ))}
+        </div>
+      )}
+      {!model && !group.members.length && !status.length && <p className="rd-empty">No assignments published</p>}
+      {(status.length > 0 || other.length > 0 || notes.length > 0) && (
+        <aside className="rd-other">
+          {other.length > 0 && <section><strong>Other assignments</strong>
+            {other.map(person => <Assignment key={person.key} person={person} />)}
+          </section>}
+          {status.map(box => (
+            <section key={box.key} style={{ flexGrow: Math.sqrt(box.entries.length) }}>
+              <strong>{box.label}</strong>
+              {box.entries.map(entry => (
+                <span key={entry.key}>{entry.name.replace(/-(JGM|DGM|AGM|MGR|SM|AM|JE)$/i, "")}{entry.detail && <small> {entry.detail}</small>}</span>
+              ))}
+            </section>
+          ))}
+          {notes.map(bucket => (
+            <section key={bucket.key}><strong>{bucket.label}</strong>{bucket.lines.join(" · ")}</section>
+          ))}
+        </aside>
+      )}
+    </>
+  );
+}

@@ -320,7 +320,7 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
   // A month released only up to the 15th hides the days after it.
   const monthHalfPublished = monthVisibility(selectedDate) === "first_half";
   const rosterUnpublished = !visibilityLoading && !dateVisible;
-  const { data, isLoading, isFetching } = useShiftRoster(dateVisible ? selectedDate : "");
+  const { data, isLoading, isFetching, isError } = useShiftRoster(dateVisible ? selectedDate : "");
 
   // Used only to mark and jump to the signed-in employee's own cells.  Every
   // role gets it: a WSO looking for themselves has the same problem.
@@ -854,6 +854,8 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
 
       {displayOpen && (
         <RosterDisplayMode
+          now={now}
+          refreshFailed={isError}
           date={selectedDateObj}
           slot={activeSlot}
           shiftTeams={shiftTeams}
@@ -872,7 +874,7 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
           }}
           onRefresh={refreshRoster}
           onClose={() => setDisplayOpen(false)}
-          gridModel={viewMode === "grid" ? gridModel : null}
+          gridModel={gridModel}
           // Unfiltered: the page's search narrows the list, never the wall screen.
           group={dayForSelectedDate?.groups.find((g) => g.code === selectedShift) ?? null}
           unpublishedMessage={
@@ -882,10 +884,7 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
                 : `The ${format(selectedDateObj, "MMMM yyyy")} roster is not published yet`
               : null
           }
-          offDuty={offDuty}
-          totalMembers={day ? day.totalMembers : null}
           derivedFromSchedules={day?.source === "schedules"}
-          isFetching={isFetching}
         />
       )}
     </div>
