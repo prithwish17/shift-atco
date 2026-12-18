@@ -92,7 +92,7 @@
 }
 .rd-command small { color: var(--quiet); font-size: .56em; }
 .rd-command .rd-person + .rd-person::before,
-.rd-other section > span + span::before { content: "  ·  "; color: var(--quiet); white-space: pre; }
+.rd-other span + span::before { content: "  ·  "; color: var(--quiet); white-space: pre; }
 .rd-tables {
   display: grid;
   gap: var(--gap);
@@ -140,21 +140,58 @@
   flex: none;
   display: flex;
   flex-wrap: wrap;
+  gap: 1px;
   font-size: .68em;
-  line-height: 1.3;
-  background: var(--panel);
-  border-radius: .35em;
+  line-height: 1.24;
+  background: var(--line);
+  border-radius: .45em;
   overflow-wrap: anywhere;
+  clip-path: inset(0 round .45em);
 }
-.rd-other section { flex: 1 1 5em; padding: .45em .8em; border-left: 1px solid var(--line); }
+.rd-status { display: contents; }
+.rd-other section {
+  flex: 1 1 6em;
+  padding: .42em .72em;
+  background: var(--panel);
+}
 .rd-other strong {
   display: block;
   color: var(--quiet);
   text-transform: uppercase;
-  font-size: .96em;
-  letter-spacing: .07em;
-  margin-bottom: .18em;
+  font-size: .9em;
+  letter-spacing: .075em;
+  margin-bottom: .16em;
 }
+.rd-other .rd-note strong { color: var(--blue); }
+.rd-other .rd-note + .rd-note strong { color: var(--mint); }
+.rd-other small { font-weight: 600; font-size: .8em; }
+.rd-other[data-layout="stack"] .rd-status {
+  display: grid;
+  flex: 0 0 var(--status-width);
+  gap: 1px;
+  grid-template-columns: auto 1fr;
+}
+.rd-other[data-layout="stack"] .rd-status section {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: 9em 1fr;
+  grid-template-columns: subgrid;
+  align-items: center;
+  column-gap: .72em;
+  padding: 0 .72em 0 0;
+}
+.rd-other[data-layout="stack"] .rd-status strong {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  padding: .3em .7em;
+  background: var(--stripe);
+  border-right: 1px solid var(--line);
+  margin: 0;
+  max-width: 10em;
+  letter-spacing: .045em;
+}
+.rd-other[data-layout="stack"] .rd-status section > div { padding-block: .32em; }
 .rd-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13em), 1fr)); gap: .25em; }
 .rd-list > div { background: var(--panel); padding: .4em; overflow-wrap: anywhere; }
 .rd-empty { margin: auto; text-align: center; font-size: 4vmin; }

@@ -130,16 +130,29 @@ export default function BoardRoster({ model, group }: {
           {other.length > 0 && <section><strong>Other assignments</strong>
             {other.map(person => <Assignment key={person.key} person={person} />)}
           </section>}
-          {status.map(box => (
-            <section key={box.key} style={{ flexGrow: Math.sqrt(box.entries.length) }}>
-              <strong>{box.label}</strong>
-              {box.entries.map(entry => (
-                <span key={entry.key}>{entry.name.replace(/-(JGM|DGM|AGM|MGR|SM|AM|JE)$/i, "")}{entry.detail && <small> {entry.detail}</small>}</span>
+          {status.length > 0 && (
+            <div className="rd-status">
+              {status.map(box => (
+                <section key={box.key} style={{ flexGrow: Math.sqrt(box.entries.length) }}>
+                  <strong>{box.label}</strong>
+                  <div>
+                    {box.entries.map(entry => (
+                      <span key={entry.key}>
+                        {entry.name.replace(/-(JGM|DGM|AGM|MGR|SM|AM|JE)$/i, "")}
+                        {entry.detail && <small> {entry.detail}</small>}
+                      </span>
+                    ))}
+                  </div>
+                </section>
               ))}
-            </section>
-          ))}
+            </div>
+          )}
           {notes.map(bucket => (
-            <section key={bucket.key}><strong>{bucket.label}</strong>{bucket.lines.join(" · ")}</section>
+            <section className="rd-note" key={bucket.key}
+              style={{ flexGrow: Math.max(1, bucket.lines.join(" ").length / 55) }}>
+              <strong>{bucket.label}</strong>
+              <div>{bucket.lines.join(" · ")}</div>
+            </section>
           ))}
         </aside>
       )}
