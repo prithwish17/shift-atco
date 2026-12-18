@@ -24,6 +24,7 @@ import {
   ListChecks,
   Mail,
   Megaphone,
+  MonitorPlay,
   Palmtree,
   Radio,
   Settings,
@@ -156,6 +157,14 @@ const supervisorNav: NavGroup[] = [
         url: "/supervisor/roster",
         icon: ClipboardList,
         keywords: ["who is on duty", "team", "shift", "roster data"],
+      },
+      {
+        // The shift roster as a full-screen wall display: follows the live
+        // shift, fits any screen.  Opens the roster page straight into it.
+        title: "Live Board",
+        url: "/supervisor/roster?display=1",
+        icon: MonitorPlay,
+        keywords: ["wall", "tv", "monitor", "display", "full screen", "fullscreen", "big screen", "live roster"],
       },
       { title: "Shift Details", url: "/supervisor/shift-details", icon: ListChecks },
     ],
@@ -321,6 +330,14 @@ const wsoNav: NavGroup[] = [
         icon: Calendar,
         keywords: ["who is on duty", "team", "shift", "roster data"],
       },
+      {
+        // The shift roster as a full-screen wall display: follows the live
+        // shift, fits any screen.  Opens the roster page straight into it.
+        title: "Live Board",
+        url: "/wso/roster?display=1",
+        icon: MonitorPlay,
+        keywords: ["wall", "tv", "monitor", "display", "full screen", "fullscreen", "big screen", "live roster"],
+      },
       { title: "OPE Duty", url: "/wso/ope-assignments", icon: Activity },
       {
         title: "Night Channel Allocation",
@@ -366,6 +383,14 @@ const employeeNav: NavGroup[] = [
         url: "/employee/roster",
         icon: ClipboardList,
         keywords: ["who is on duty", "team", "shift"],
+      },
+      {
+        // The shift roster as a full-screen wall display: follows the live
+        // shift, fits any screen.  Opens the roster page straight into it.
+        title: "Live Board",
+        url: "/employee/roster?display=1",
+        icon: MonitorPlay,
+        keywords: ["wall", "tv", "monitor", "display", "full screen", "fullscreen", "big screen", "live roster"],
       },
       { title: "Duty Exchange", url: "/employee/duty-exchange", icon: ArrowLeftRight },
       {
@@ -425,13 +450,23 @@ export const switchDashboardItems: Record<Role, { title: string; url: string }> 
 /**
  * True when `url` is the active route, matched by prefix unless `end` is set.
  *
- * A nav entry may carry a query string — shared pages take `?portal=<role>` to
- * pin which shell they render in — so only the path part is compared.
+ * A nav entry may carry a query string.  `?portal=<role>` only pins which shell
+ * a shared page renders in, so it is ignored.  Any other parameter names a mode
+ * of the page (`?display=1` is the Live Board) and must be present in
+ * `currentSearch` too, so the entry for the mode and the entry for the plain
+ * page are not both lit at once.
  */
-export function matchesPath(currentPath: string, url: string, end?: boolean) {
-  const path = url.split("?")[0];
-  if (end) return currentPath === path;
-  return currentPath === path || currentPath.startsWith(path + "/");
+export function matchesPath(currentPath: string, url: string, end?: boolean, currentSearch = "") {
+  const [path, query = ""] = url.split("?");
+  const pathMatches = end ? currentPath === path : currentPath === path || currentPath.startsWith(path + "/");
+  if (!pathMatches) return false;
+
+  const current = new URLSearchParams(currentSearch);
+  for (const [key, value] of new URLSearchParams(query)) {
+    if (key === "portal") continue;
+    if (current.get(key) !== value) return false;
+  }
+  return true;
 }
 
 export interface FlatNavEntry {
