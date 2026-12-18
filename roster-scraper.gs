@@ -164,56 +164,135 @@ function parseNightShift(sheet, meta, results) {
 /**
  * DAY SHIFT LOGIC
  *
- * Column layout across the grid block (D=0):
+ * The usual column layout across the grid block (D=0):
  *   E(1) F(2)  =  RSR          (two sub-columns)
  *   G(3) H(4)  =  ACC PLR
- *   I(5) J(6)  =  ACC ALPHA
- *   K(7)       =  REMARK       (not currently emitted)
+ *   I(5) J(6)  =  ACC A
+ *   K(7)       =  REMARK
+ *
+ * Not every tab keeps it: Bravo's afternoon tab gives ACC PLR three columns,
+ * which pushes ACC A to J/K and REMARK to L.  Read with the fixed layout, its
+ * Alpha controllers came out half as ACC PLR and half as remarks.  The columns
+ * are now taken from the sheet's own header row (see dayLayout_), and the
+ * fixed layout is only the fallback.
  */
 function parseDayShift(sheet, meta, results) {
   // Command block — two separate positions, read a row each (see extractRange).
   extractRange(sheet, "E10:K10", "WSO", "HQ", results, meta);
   extractRange(sheet, "E11:K11", "CMD", "HQ", results, meta);
 
-  const scan = readGrid_(sheet);
+  const layout = dayLayout_(sheet);
+  const scan = readGrid_(sheet, layout.lastColumn);
 
   scan.grid.forEach(function (row, r) {
     const unit = row[0];
     if (!unit) return;
 
     if (isAccUnit(unit)) {
-      extractCols_(scan, r, [1, 2], "RSR", results, meta);
-      extractCols_(scan, r, [3, 4], "ACC PLR", results, meta);
-      extractCols_(scan, r, [5, 6], "ACC ALPHA", results, meta);
+      extractCols_(scan, r, layout.rsr, "RSR", results, meta);
+      extractCols_(scan, r, layout.plr, "ACC PLR", results, meta);
+      extractCols_(scan, r, layout.alpha, "ACC ALPHA", results, meta);
     } else {
-      // K(7) is excluded here: on day rosters it is the REMARK column, not a
-      // seventh duty slot.  Reading it as one turned the sheet's merged
-      // "GO THROUGH TRAINING & REMARKS FOR DUTY AND DB PLAN" banner into a
-      // controller whose unit label named all seventeen rows it spans.
-      extractCols_(scan, r, [1, 2, 3, 4, 5, 6], "Duty", results, meta);
+      // The REMARK column is excluded here: it is not another duty slot.
+      // Reading it as one turned the sheet's merged "GO THROUGH TRAINING &
+      // REMARKS FOR DUTY AND DB PLAN" banner into a controller whose unit label
+      // named all seventeen rows it spans.
+      extractCols_(scan, r, layout.duty, "Duty", results, meta);
     }
 
     // The REMARK column, under its own position so it can never land in the
     // duty matrix.  Anchored to its own row: a note merged down the side of the
-    // sheet belongs to the block, not to a list of sectors.
-    extractCols_(scan, r, [7], "REMARK", results, meta, { anchorOnly: true });
+    // sheet belongs to the block, not to a list of sectors.  Beside ACC A it
+    // names the sector that block's Alpha controllers work; the webapp moves
+    // them there (src/lib/alphaRemarks.ts).
+    if (layout.remark !== null) {
+      extractCols_(scan, r, [layout.remark], "REMARK", results, meta, { anchorOnly: true });
+    }
   });
 
   extractRange(sheet, "A32:A45", "Extra Duty", "SPECIAL", results, meta);
   extractRange(sheet, "A46:A65", "Duty Change", "SPECIAL", results, meta);
 }
 
+/** The day layout used when a tab's header row cannot be read. */
+var DEFAULT_DAY_LAYOUT = {
+  rsr: [1, 2], plr: [3, 4], alpha: [5, 6], remark: 7, duty: [1, 2, 3, 4, 5, 6], lastColumn: "K"
+};
+
+/**
+ * The day grid's columns, read from the header row above GRID_TOP:
+ *
+ *     UNIT │ RSR │   │ ACC PLR │   │   │ ACC A │   │ REMARK
+ *
+ * A header is merged across its sub-columns, so getDisplayValues() puts its
+ * text in the first one only; each group runs to the next header.  Indices are
+ * relative to column D, as everywhere else in the grid.
+ */
+function dayLayout_(sheet) {
+  const header = sheet.getRange("D" + (GRID_TOP - 1) + ":P" + (GRID_TOP - 1)).getDisplayValues()[0];
+  const labels = header.map(function (text) {
+    return text.toString().trim().toUpperCase().replace(/[\s\-_/]+/g, " ");
+  });
+  if (labels[0] !== "UNIT") return DEFAULT_DAY_LAYOUT;
+
+  const starts = [];
+  labels.forEach(function (label, c) { if (c > 0 && label) starts.push(c); });
+
+  const group = function (test) {
+    for (let i = 0; i < starts.length; i++) {
+      if (!test(labels[starts[i]])) continue;
+      const end = i + 1 < starts.length ? starts[i + 1] : starts[i] + 1;
+      const cols = [];
+      for (let c = starts[i]; c < end; c++) cols.push(c);
+      return cols;
+    }
+    return null;
+  };
+
+  const rsr = group(function (l) { return /\bRSR\b/.test(l); });
+  const plr = group(function (l) { return /\bPLR\b/.test(l); });
+  const alpha = group(function (l) { return /^ACC (A|ALPHA)$/.test(l); });
+  const remark = group(function (l) { return /^REMARKS?$/.test(l); });
+  if (!rsr || !plr || !alpha || !remark) return DEFAULT_DAY_LAYOUT;
+
+  const remarkCol = remark[0];
+  const duty = [];
+  for (let c = 1; c < remarkCol; c++) duty.push(c);
+
+  return {
+    rsr: rsr,
+    plr: plr,
+    alpha: alpha,
+    remark: remarkCol,
+    duty: duty,
+    // Column D is index 0, so index n is the (4 + n)th column.
+    lastColumn: columnLetter_(4 + remarkCol)
+  };
+}
+
+/** 1 → "A", 12 → "L". */
+function columnLetter_(n) {
+  let s = "";
+  while (n > 0) {
+    const m = (n - 1) % 26;
+    s = String.fromCharCode(65 + m) + s;
+    n = Math.floor((n - 1) / 26);
+  }
+  return s;
+}
+
 /** MERGE-AWARE GRID READING **/
 
 /**
  * Reads the grid once, together with the merge map and the unit label of every
- * row, so a merged cell can name every sector it covers.
+ * row, so a merged cell can name every sector it covers.  The block runs from
+ * column D to `lastColumn` (K unless the day layout says otherwise).
  *
  * Returns { grid, spans, unitAt } where `spans` maps "r,c" to the number of rows
  * the merge anchored there covers.
  */
-function readGrid_(sheet) {
-  const range = sheet.getRange("D" + GRID_TOP + ":K" + gridBottom_(sheet));
+function readGrid_(sheet, lastColumn) {
+  const range = sheet.getRange("D" + GRID_TOP + ":" + (lastColumn || "K") + gridBottom_(sheet));
   const grid = readCleanValues_(range);
   const top = range.getRow();
   const left = range.getColumn();
