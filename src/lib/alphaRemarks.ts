@@ -10,10 +10,14 @@ import type { RosterEntry } from "@/hooks/useRosters";
  *     UKW │ … │ RAJINDER ┐ MEENA KUMARI  │ UBN ALPHA ┐
  *     UKN │ … │          ┘ VIBHAT KUMAR  │           ┘
  *
- * so Rajinder, Meena and Vibhat are all UBN's Alpha, not UKW's or UKN's.  The
- * scraper reports the cell where it sits, so this rewrites every Alpha
- * controller's `unit` to the sectors the remark beside them names, before
- * either view lays the roster out.
+ * so Rajinder, Meena and Vibhat are all UBN's Alpha, not UKW's or UKN's.
+ *
+ * The roster itself is left exactly as the sheet draws it: every Alpha
+ * controller keeps the `unit` and `row_index` of the cell they sit in, and the
+ * remark stays on its own row.  What changes is what the app *tells* someone
+ * their duty is — each Alpha controller beside a sector remark gets a
+ * `remark_unit`, the sectors that remark names, and `dutyUnit()` reads it in
+ * place of `unit` wherever a duty is spelled out ("Unit UBN").
  *
  * The remark is written many ways: "UBN ALPHA", "UKE/OCC ALPHA", "UKN-UKW
  * ALPHA", "UBS-URP APLHA", "UBN-A / OCC-A", or just "UBN" / "URP/UBS".  A remark
@@ -110,9 +114,18 @@ function resolveSector(rows: Map<string, UnitRow>, sector: string): UnitRow | nu
 const isNight = (entry: RosterEntry) => /\bHALF\b/i.test(entry.position || "");
 
 /**
- * Rewrites the unit of every ACC Alpha controller whose REMARK cell names the
- * sector they actually work.  Rows are returned in the same order and every
- * other row is left as it is.
+ * The unit to tell someone they are on: the sectors named by the REMARK beside
+ * an ACC Alpha cell when there is one, else the row the cell sits in.
+ */
+export function dutyUnit(entry: { unit?: string | null; remark_unit?: string | null }): string {
+  return String(entry.remark_unit || entry.unit || "").trim();
+}
+
+/**
+ * Marks every ACC Alpha controller whose REMARK cell names the sector they
+ * actually work with that sector, as `remark_unit`.  Nobody is moved: `unit`
+ * and `row_index` stay those of the sheet's cell.  Rows are returned in the
+ * same order.
  */
 export function applyAlphaRemarks(entries: RosterEntry[]): RosterEntry[] {
   // One roster is one (date, shift, team): a remark only ever describes the
@@ -129,12 +142,12 @@ export function applyAlphaRemarks(entries: RosterEntry[]): RosterEntry[] {
     rosters.set(key, list);
   });
 
-  const rewrites = new Map<RosterEntry, { unit: string; rowIndex: number | null }>();
-  rosters.forEach((sheet) => rewriteRoster(sheet, rewrites));
+  const remarkUnits = new Map<RosterEntry, string>();
+  rosters.forEach((sheet) => readRoster(sheet, remarkUnits));
 
   return entries.map((entry) => {
-    const rewrite = rewrites.get(entry);
-    if (rewrite) return { ...entry, unit: rewrite.unit, row_index: rewrite.rowIndex };
+    const remarkUnit = remarkUnits.get(entry);
+    if (remarkUnit) return { ...entry, remark_unit: remarkUnit };
     // A remark is scraped with the rows its merge covers ("UKN+UKW") so the
     // block it describes is known; it is drawn on its own row.
     if (normalize(entry.position) === "REMARK" && plusParts(entry.unit).length > 1) {
@@ -144,10 +157,7 @@ export function applyAlphaRemarks(entries: RosterEntry[]): RosterEntry[] {
   });
 }
 
-function rewriteRoster(
-  sheet: RosterEntry[],
-  rewrites: Map<RosterEntry, { unit: string; rowIndex: number | null }>,
-) {
+function readRoster(sheet: RosterEntry[], remarkUnits: Map<RosterEntry, string>) {
   const rowOf = (entry: RosterEntry) => entry.row_index as number;
 
   // The remark of each row: its text, and the rows its merge covers.  A remark
@@ -281,17 +291,11 @@ function rewriteRoster(
     });
     if (sectors.length === 0) return;
 
-    // In the sheet's own row order, as the scraper labels a merge — so every
-    // controller of a block lands on one label and one cell of the grid.
+    // Named as the roster's own rows, in the sheet's order, so a block reads
+    // the same for every controller in it.
     const resolved = sectors
       .map((sector) => resolveSector(unitRows, sector) ?? { label: sector, rowIndex: null })
       .sort((a, b) => (a.rowIndex ?? Infinity) - (b.rowIndex ?? Infinity));
-    const unit = [...new Set(resolved.map((row) => row.label))].join("+");
-    if (normalize(entry.unit) === normalize(unit)) return;
-
-    // The row index moves with the controller: it orders the grid, and keeping
-    // the old one would drag the target row up to where the cell sat.
-    const rowIndex = resolved.find((row) => row.rowIndex !== null)?.rowIndex ?? null;
-    rewrites.set(entry, { unit, rowIndex: rowIndex ?? entry.row_index ?? null });
+    remarkUnits.set(entry, [...new Set(resolved.map((row) => row.label))].join("+"));
   });
 }

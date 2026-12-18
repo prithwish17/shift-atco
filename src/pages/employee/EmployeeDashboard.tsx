@@ -7,6 +7,7 @@ import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserProfile } from "@/hooks/useUsers";
 import { useMyRoster } from "@/hooks/useRosters";
+import { dutyUnit } from "@/lib/alphaRemarks";
 import { useMySchedule, DUTY_DESCRIPTIONS } from "@/hooks/useEmployeeSchedules";
 import { isFinalLeaveApproved, useMyLeaveRequests } from "@/hooks/useLeaveRequests";
 import { useDutyExchanges } from "@/hooks/useDutyExchanges";
@@ -132,14 +133,16 @@ function getRosterAssignmentLabel(shift?: string, unit?: string, position?: stri
 }
 
 /** Detail line under the duty label: "Unit 3 · APP · Team A", or the category. */
-function getRosterDetailLabel(entry: { unit?: string; position?: string; team?: string }): string {
+function getRosterDetailLabel(entry: { unit?: string; remark_unit?: string | null; position?: string; team?: string }): string {
   const specialLabel = getSpecialRosterLabel(entry.unit, entry.position);
   const teamLabel = entry.team?.trim() ? `Team ${entry.team.trim()}` : null;
 
   if (specialLabel) return [specialLabel, teamLabel].filter(Boolean).join(" · ");
 
+  // An ACC Alpha duty is told by the REMARK beside it (see dutyUnit).
+  const unit = dutyUnit(entry);
   return [
-    entry.unit?.trim() ? `Unit ${entry.unit.trim()}` : null,
+    unit ? `Unit ${unit}` : null,
     entry.position?.trim() || null,
     teamLabel,
   ].filter(Boolean).join(" · ");
@@ -729,7 +732,7 @@ export default function EmployeeDashboard() {
                       key={`${entry.date}-${entry.shift}-${entry.position}-${entry.unit}-${idx}`}
                       className="text-sm font-medium text-purple-800 dark:text-purple-200"
                     >
-                      {getRosterAssignmentLabel(entry.shift, entry.unit, entry.position)}
+                      {getRosterAssignmentLabel(entry.shift, dutyUnit(entry), entry.position)}
                       {markers.length > 0 && (
                         <div className="font-normal text-purple-600 dark:text-purple-400">
                           {markers.join(" · ")}
@@ -776,7 +779,7 @@ export default function EmployeeDashboard() {
                       key={`${entry.date}-${entry.shift}-${entry.position}-${entry.unit}-${idx}`}
                       className="text-sm font-medium text-blue-800 dark:text-blue-200"
                     >
-                      {getRosterAssignmentLabel(entry.shift, entry.unit, entry.position)}
+                      {getRosterAssignmentLabel(entry.shift, dutyUnit(entry), entry.position)}
                       {markers.length > 0 && (
                         <div className="font-normal text-blue-600 dark:text-blue-400">
                           {markers.join(" · ")}

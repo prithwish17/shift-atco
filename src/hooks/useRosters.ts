@@ -6,6 +6,7 @@ import { logCriticalEvent } from "@/lib/sentryHelpers";
 import { getRosterDateQueryValues, getRosterDateRangeQueryValues, parseRosterDate } from "@/lib/rosterDate";
 import { getRosterTeamQueryValues, normalizeRosterTeamKey } from "@/lib/rosterTeam";
 import { namesMatch } from "@/lib/nameMatching";
+import { applyAlphaRemarks } from "@/lib/alphaRemarks";
 
 export { parseRosterDate } from "@/lib/rosterDate";
 
@@ -24,6 +25,18 @@ export interface RosterEntry {
    * before the scraper started emitting it.
    */
   row_index?: number | null;
+  /**
+   * Client-side only, never stored: for an ACC Alpha controller on a day
+   * roster, the sectors named by the REMARK beside their cell (see
+   * src/lib/alphaRemarks.ts).  `unit` stays the cell's own row.
+   */
+  remark_unit?: string | null;
+  /**
+   * A1 range the cell occupies in the sheet, merges included ("J13",
+   * "K13:K16"), so the duty grid can draw the ACC block exactly as the sheet
+   * does.  Null on rows synced before the scraper sent it.
+   */
+  cell_range?: string | null;
   created_at?: string;
 }
 
@@ -246,6 +259,63 @@ export function rosterRowBelongsTo(rowName: string | null | undefined, employeeN
  * the end of the page entirely.  That is how duties that exist in the table stop
  * reaching the employee's dashboard.
  */
+/** The rows a day roster's ACC block is read from: enough to place a remark. */
+const ALPHA_CONTEXT_POSITIONS = ["RSR", "ACC PLR", "ACC ALPHA", "REMARK"];
+/** Days per context query: a day is ~3 rosters of ~40 ACC rows, under the 1000-row cap. */
+const ALPHA_CONTEXT_DATES_PER_QUERY = 5;
+
+/**
+ * Gives the employee's own ACC Alpha rows their `remark_unit`.
+ *
+ * An Alpha controller's sector is written in the REMARK beside their block,
+ * not in the row their cell sits on, and reading it needs that roster's ACC
+ * rows — which the employee's own rows do not carry.  Only the days the
+ * employee is on ACC Alpha are fetched, and only the ACC columns of them.  If
+ * the lookup fails the rows are returned as they are, showing the sheet's row.
+ */
+async function withAlphaRemarkUnits(rows: RosterEntry[]): Promise<RosterEntry[]> {
+  const alphaRows = rows.filter(
+    (row) =>
+      /^ACC[\s-]*(A|ALPHA)$/i.test(String(row.position || "").trim()) &&
+      Number.isInteger(row.row_index),
+  );
+  if (alphaRows.length === 0) return rows;
+
+  const dates = [...new Set(alphaRows.map((row) => row.date))];
+  const teams = [...new Set(alphaRows.map((row) => row.team))];
+  const shiftsByDate = new Set(alphaRows.map((row) => `${row.date}|${row.shift}|${row.team}`));
+
+  try {
+    const context: RosterEntry[] = [];
+    for (let i = 0; i < dates.length; i += ALPHA_CONTEXT_DATES_PER_QUERY) {
+      const { data, error } = await (supabase.from("rosters" as any) as any)
+        .select("id, date, shift, team, unit, employee_name, position, row_index")
+        .in("date", dates.slice(i, i + ALPHA_CONTEXT_DATES_PER_QUERY))
+        .in("team", teams)
+        .in("position", ALPHA_CONTEXT_POSITIONS)
+        .limit(1000);
+      if (error) throw error;
+      ((data || []) as RosterEntry[]).forEach((row) => {
+        if (shiftsByDate.has(`${row.date}|${row.shift}|${row.team}`)) context.push(row);
+      });
+    }
+
+    const remarkUnitById = new Map<string, string>();
+    applyAlphaRemarks(context).forEach((row) => {
+      if (row.id && row.remark_unit) remarkUnitById.set(row.id, row.remark_unit);
+    });
+    if (remarkUnitById.size === 0) return rows;
+
+    return rows.map((row) => {
+      const remarkUnit = row.id ? remarkUnitById.get(row.id) : undefined;
+      return remarkUnit ? { ...row, remark_unit: remarkUnit } : row;
+    });
+  } catch (error) {
+    console.warn("Could not read the ACC A remarks for these duties", error);
+    return rows;
+  }
+}
+
 export function useMyRoster(employeeName?: string, from?: string, to?: string) {
   const normalizedName = String(employeeName || "").trim();
 
@@ -281,9 +351,11 @@ export function useMyRoster(employeeName?: string, from?: string, to?: string) {
       // The prefix deliberately over-fetches — it also pulls in longer names
       // that start the same way ("RANJIT KUMAR" → "RANJIT KUMAR DAS").  Drop
       // those here.
-      return ((data || []) as unknown as RosterEntry[]).filter((entry) =>
+      const mine = ((data || []) as unknown as RosterEntry[]).filter((entry) =>
         rosterRowBelongsTo(entry.employee_name, normalizedName),
       );
+      // An ACC Alpha duty is told by the REMARK beside it, not its cell's row.
+      return withAlphaRemarkUnits(mine);
     },
   });
 }

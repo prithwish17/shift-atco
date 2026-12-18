@@ -290,6 +290,8 @@ Deno.serve(async (req) => {
         employee_name: string;
         position: string;
         row_index: number | null;
+        /** A1 range the cell occupies, merges included ("K13:K16"). */
+        cell_range?: string | null;
       };
 
       const toInsert = rows.reduce((acc: RosterInsert[], row: Record<string, string>) => {
@@ -312,6 +314,10 @@ Deno.serve(async (req) => {
         const rawIndex = (row as Record<string, unknown>).row_index;
         const rawRowIndex = typeof rawIndex === "number" && Number.isInteger(rawIndex)
           ? rawIndex
+          : null;
+        const rawRange = (row as Record<string, unknown>).cell_range;
+        const cellRange = typeof rawRange === "string" && /^[A-Z]{1,3}\d{1,4}(:[A-Z]{1,3}\d{1,4})?$/.test(rawRange.trim())
+          ? rawRange.trim()
           : null;
 
         // Store one canonical date format so the frontend filters can match it.
@@ -342,6 +348,8 @@ Deno.serve(async (req) => {
           // Absent from supervision and special rows, and from any deployment
           // older than the merge-aware scraper — stored as NULL, never guessed.
           row_index: rawRowIndex,
+          // Where the cell sits in the sheet; NULL from older scraper deployments.
+          cell_range: cellRange,
         });
         return acc;
       }, []);
@@ -396,11 +404,20 @@ Deno.serve(async (req) => {
         }
       }
 
-      const { error: insertError } = await adminClient
-        .from("rosters")
-        .upsert(dedupedInsert, {
+      const upsertRosters = (rowsToWrite: unknown[]) =>
+        adminClient.from("rosters").upsert(rowsToWrite, {
           onConflict: "date,shift,team,employee_name,unit,position",
         });
+
+      let { error: insertError } = await upsertRosters(dedupedInsert);
+      // Deployed ahead of its migration: write without the new column rather
+      // than failing the fetch.
+      if (insertError && /cell_range/.test(insertError.message ?? "")) {
+        console.warn("rosters.cell_range is missing — apply 20261218120000_roster_cell_range.sql. Writing without it.");
+        ({ error: insertError } = await upsertRosters(
+          dedupedInsert.map(({ cell_range: _omit, ...rest }: any) => rest),
+        ));
+      }
 
       // Must not be swallowed: reporting success when nothing persisted would
       // leave the UI showing stale data with no indication anything went wrong.

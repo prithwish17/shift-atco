@@ -25,6 +25,8 @@ import type { RosterEntry } from "@/hooks/useRosters";
  * flicking between dates reuses it instead of refetching per day.
  */
 
+const ROSTER_COLUMNS = "id, date, shift, team, unit, employee_name, position, row_index";
+
 /** Roster rows are small but a single day should never be unbounded. */
 const ROSTER_ROW_LIMIT = 2000;
 
@@ -56,11 +58,18 @@ async function fetchRosterRowsForDate(isoDate: string): Promise<RosterEntry[]> {
 
   // `rosters.date` is a text column holding several legacy spellings, so the
   // day is matched by value list rather than a range predicate.
-  const { data, error } = await supabase
-    .from("rosters")
-    .select("id, date, shift, team, unit, employee_name, position, row_index")
-    .in("date", dateValues)
-    .limit(ROSTER_ROW_LIMIT);
+  const read = (columns: string) =>
+    (supabase.from("rosters") as any)
+      .select(columns)
+      .in("date", dateValues)
+      .limit(ROSTER_ROW_LIMIT);
+
+  let { data, error } = await read(`${ROSTER_COLUMNS}, cell_range`);
+  // `cell_range` arrives with migration 20261218120000; until it is applied
+  // the day is read without it and the grid lays the sheet out as before.
+  if (error && /cell_range/.test(error.message ?? "")) {
+    ({ data, error } = await read(ROSTER_COLUMNS));
+  }
 
   if (error) throw error;
   return (data || []) as RosterEntry[];
@@ -121,8 +130,9 @@ export function useShiftRoster(isoDate: string) {
     // newly-picked date is worse than a brief skeleton, and the view already
     // renders the shift/team header instantly from the rotation rule.
     queryFn: async () => {
-      // The Alpha controller's real sector is written in the REMARK cell beside
-      // them; both views read it from `unit`, so it is put there first.
+      // Both views keep every controller in the sheet's own cell (`unit`); the
+      // Alpha controller's remark sector rides along as `remark_unit`, and the
+      // remark is drawn on its own row.
       const rosterRows = applyAlphaRemarks(
         dropOffTeamRosterRows(await fetchRosterRowsForDate(isoDate), isoDate),
       );

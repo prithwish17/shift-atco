@@ -330,8 +330,9 @@ function columnLetter_(n) {
  * row, so a merged cell can name every sector it covers.  The block runs from
  * column D to `lastColumn` (K unless the day layout says otherwise).
  *
- * Returns { grid, spans, unitAt } where `spans` maps "r,c" to the number of rows
- * the merge anchored there covers.
+ * Returns { grid, spans, colSpans, top, left, unitAt } where `spans` and
+ * `colSpans` map "r,c" to the rows and columns the merge anchored there covers,
+ * and `top`/`left` are the sheet row and column of grid[0][0].
  */
 function readGrid_(sheet, lastColumn) {
   const range = sheet.getRange("D" + GRID_TOP + ":" + (lastColumn || "K") + gridBottom_(sheet));
@@ -342,17 +343,19 @@ function readGrid_(sheet, lastColumn) {
   const colCount = grid[0] ? grid[0].length : 0;
 
   const spans = {};
+  const colSpans = {};
   range.getMergedRanges().forEach(function (m) {
-    // Horizontal-only merges need no help: getValues() already puts the text
-    // where we read it.
-    if (m.getNumRows() < 2) return;
-
     const r = m.getRow() - top;
     const c = m.getColumn() - left;
 
     // A merge that starts above or left of the scanned block keeps its text
     // outside the block too, so our cell is "" and is skipped either way.
     if (r < 0 || c < 0 || r >= rowCount || c >= colCount) return;
+
+    // Width is kept only to report the cell's range (see cellRange_):
+    // getValues() already puts a horizontal merge's text where we read it.
+    if (m.getNumColumns() > 1) colSpans[r + ',' + c] = m.getNumColumns();
+    if (m.getNumRows() < 2) return;
 
     // A unit label merged down column D ("TRAINING" over several rows) leaves
     // every row under it blank, and a blank label skips the row — so training
@@ -370,6 +373,9 @@ function readGrid_(sheet, lastColumn) {
   return {
     grid: grid,
     spans: spans,
+    colSpans: colSpans,
+    top: top,
+    left: left,
     unitAt: grid.map(function (row) { return row[0]; })
   };
 }
@@ -490,10 +496,24 @@ function extractCols_(scan, r, cols, pos, targetArray, meta, opts) {
         employee_name: n.trim(),
         position: pos,
         // Lets the webapp reproduce the sheet's own row order.
-        row_index: r
+        row_index: r,
+        // Where the cell sits, merges included ("J13", "K13:K16"), so the
+        // webapp can draw the grid exactly as the sheet does.
+        cell_range: cellRange_(scan, r, c)
       });
     });
   });
+}
+
+/** The A1 range grid[r][c] occupies in the sheet: "J13", or "K13:K16" when merged. */
+function cellRange_(scan, r, c) {
+  const rows = scan.spans[r + ',' + c] || 1;
+  const cols = scan.colSpans[r + ',' + c] || 1;
+  const row = scan.top + r;
+  const col = scan.left + c;
+  const start = columnLetter_(col) + row;
+  if (rows === 1 && cols === 1) return start;
+  return start + ':' + columnLetter_(col + cols - 1) + (row + rows - 1);
 }
 
 /** HELPER FUNCTIONS **/

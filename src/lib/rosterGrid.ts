@@ -611,6 +611,169 @@ interface Placement {
   person: RosterPerson;
   /** Sheet row, when the scrape carried one. */
   rowIndex?: number;
+  /** Where the cell sits in the sheet, merges included, when the scrape carried it. */
+  cellRange?: SheetRange;
+}
+
+const ACC_GROUPS = new Set<ColumnGroupKey>(["rsr", "acc-plr", "acc-alpha"]);
+
+/** A cell's rectangle in the sheet: 1-based rows and columns, inclusive. */
+interface SheetRange {
+  r0: number;
+  c0: number;
+  r1: number;
+  c1: number;
+}
+
+const A1_RE = /^([A-Z]{1,3})(\d{1,4})(?::([A-Z]{1,3})(\d{1,4}))?$/;
+
+function columnNumber(letters: string) {
+  return letters.split("").reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
+}
+
+/** "K13:K16" → its rectangle; null for anything that is not an A1 range. */
+export function parseCellRange(text?: string | null): SheetRange | null {
+  const match = String(text || "").trim().toUpperCase().match(A1_RE);
+  if (!match) return null;
+  const r0 = Number(match[2]);
+  const c0 = columnNumber(match[1]);
+  const r1 = match[4] ? Number(match[4]) : r0;
+  const c1 = match[3] ? columnNumber(match[3]) : c0;
+  if (r1 < r0 || c1 < c0) return null;
+  return { r0, c0, r1, c1 };
+}
+
+/**
+ * The ACC block drawn exactly as the sheet draws it.
+ *
+ * Every name carries the rectangle its cell occupies (`rosters.cell_range`), so
+ * nothing has to be inferred: rows are the sheet's rows, columns its columns,
+ * and a merged cell spans exactly the rows and columns it spans in the sheet.
+ * Each cell keeps its own box — two controllers merged side by side are two
+ * boxes, as they are on the wall — and a remark spans its block.
+ */
+function buildSheetUnitsSection(placements: Placement[]): GridSection | null {
+  const placed = placements.filter((placement) => placement.cellRange);
+  if (placed.length === 0) return null;
+
+  const isDuty = (placement: Placement) => placement.column.group !== "remark";
+  const duty = placed.filter(isDuty);
+  const bounds = duty.length > 0 ? duty : placed;
+  const top = Math.min(...placed.map(({ cellRange }) => cellRange!.r0));
+  const bottom = Math.max(...bounds.map(({ cellRange }) => cellRange!.r1));
+  const left = Math.min(...placed.map(({ cellRange }) => cellRange!.c0));
+  const right = Math.max(...placed.map(({ cellRange }) => cellRange!.c1));
+
+  // Each sheet column belongs to the rating group whose names sit in it; a
+  // column nobody is in this shift takes the group of the column on its left,
+  // which is the header it sits under.
+  const groupAt = new Map<number, ColumnGroupKey>();
+  placed.forEach(({ cellRange, column }) => {
+    if (!groupAt.has(cellRange!.c0)) groupAt.set(cellRange!.c0, column.group);
+  });
+  placed.forEach(({ cellRange, column }) => {
+    for (let c = cellRange!.c0; c <= cellRange!.c1; c++) {
+      if (!groupAt.has(c)) groupAt.set(c, column.group);
+    }
+  });
+  const columns: GridColumn[] = [];
+  let previous: ColumnGroupKey = "rsr";
+  for (let c = left; c <= right; c++) {
+    const group = groupAt.get(c) ?? previous;
+    previous = group;
+    columns.push({ key: `${group}@${c}`, group, label: columnLabel(group) });
+  }
+
+  // Each row's own label: what a cell starting there was read under — the
+  // first sector a merged cell names is the row it starts on.  A row every
+  // cell of which is merged from above takes its place in the label of a
+  // merge that spans it.
+  const firstPart = (unit: string) => String(unit || "").split("+")[0].trim();
+  const labelOf = (r: number) => {
+    const anchored = placed.filter(({ cellRange }) => cellRange!.r0 === r);
+    const single = anchored.find(({ cellRange }) => cellRange!.r1 === r);
+    if (single) return firstPart(single.unit);
+    if (anchored.length > 0) return firstPart(anchored[0].unit);
+    for (const { cellRange, unit } of placed) {
+      const range = cellRange!;
+      if (range.r0 >= r || range.r1 < r) continue;
+      const parts = String(unit || "").split("+").map((part) => part.trim());
+      if (parts.length === range.r1 - range.r0 + 1) return parts[r - range.r0];
+    }
+    return "";
+  };
+
+  const rows: GridRow[] = [];
+  let above = "";
+  for (let r = top; r <= bottom; r++) {
+    const read = labelOf(r);
+    // The scraper carries a label down onto an ACC row the sheet left blank
+    // (an extra Alpha row) so the row is read at all.  No two neighbouring
+    // rows share a label in the sheet, so a repeat is that blank row.
+    const label = read && normalize(read) === normalize(above) ? "" : read;
+    above = read;
+    rows.push({
+      key: `${normalize(label) || "ROW"}#${r}`,
+      label,
+      units: splitUnits(label),
+      rowIndex: r,
+      cells: columns.map<GridCell>(() => ({ people: [], rowSpan: 1, covered: false })),
+    });
+  }
+
+  // Anchor of the merge covering each slot, so a name the data puts under a
+  // merge is shown in that merge rather than lost beneath it.
+  const anchorOf = new Map<string, [number, number]>();
+  placed.forEach(({ cellRange, person, column }) => {
+    const range = cellRange!;
+    let row = range.r0 - top;
+    let col = range.c0 - left;
+    if (row < 0 || row >= rows.length) return;
+
+    const owner = anchorOf.get(`${row},${col}`);
+    if (owner) [row, col] = owner;
+
+    const cell = rows[row].cells[col];
+    cell.people.push(person);
+    if (owner) return;
+
+    const height = Math.min(range.r1, bottom) - range.r0 + 1;
+    const width = range.c1 - range.c0 + 1;
+    if (height > cell.rowSpan) cell.rowSpan = height;
+    if (width > 1) cell.colSpan = Math.max(cell.colSpan ?? 1, width);
+
+    for (let dr = 0; dr < height; dr++) {
+      for (let dc = 0; dc < width; dc++) {
+        if (dr === 0 && dc === 0) continue;
+        const target = rows[row + dr]?.cells[col + dc];
+        if (!target) continue;
+        target.covered = true;
+        anchorOf.set(`${row + dr},${col + dc}`, [row, col]);
+      }
+    }
+
+    if (column.group !== "remark" && height > 1) {
+      const covers = [
+        ...new Set(
+          rows
+            .slice(row, row + height)
+            .flatMap((gridRow) => coveredRows(gridRow.label))
+            .filter(Boolean),
+        ),
+      ];
+      if (covers.length > 1) cell.covers = covers;
+    }
+  });
+
+  // A covered slot holds no names of its own; anything placed there was moved
+  // into the merge above.
+  rows.forEach((gridRow) =>
+    gridRow.cells.forEach((cell) => {
+      if (cell.covered) cell.people = [];
+    }),
+  );
+
+  return { key: "units", title: "Units", columns, rows };
 }
 
 /**
@@ -800,6 +963,7 @@ export function buildRosterGrid(
         rowIndex: Number.isInteger(entry.row_index)
           ? (entry.row_index as number)
           : undefined,
+        cellRange: parseCellRange(entry.cell_range) ?? undefined,
       });
     });
   });
@@ -981,21 +1145,51 @@ export function buildRosterGrid(
     return { key, title, columns, rows: gridRows };
   };
 
-  const sections = [
-    buildSection(
+  // Sheet rows the ACC block covers, from the cells that say where they sit.
+  // A remark belongs to the block when it sits on one of those rows — by its
+  // position, not its label: a row whose cells are all merged with the next
+  // ("UBN+UKJ") never appears under its own name, and its remark would
+  // otherwise fall out of the block.
+  const accRows = new Set<number>();
+  placements.forEach(({ cellRange, column }) => {
+    if (!cellRange || column.half || !ACC_GROUPS.has(column.group)) return;
+    for (let r = cellRange.r0; r <= cellRange.r1; r++) accRows.add(r);
+  });
+  const isUnitPlacement = (placement: Placement) => {
+    const { cellRange, column } = placement;
+    if (cellRange && accRows.size > 0) {
+      if (ACC_GROUPS.has(column.group)) return true;
+      if (column.group === "remark") return accRows.has(cellRange.r0);
+    }
+    return isUnitRow(placement.unit);
+  };
+
+  // The ACC block is drawn straight from the sheet when every name in it says
+  // where it sits; a roster synced before that (or a night roster, read in
+  // halves) is laid out from its unit labels as before.
+  const buildUnitsSection = (unitPlacements: Placement[]) => {
+    const exact =
+      unitPlacements.length > 0 &&
+      unitPlacements.every(({ cellRange, column }) => cellRange && !column.half);
+    if (exact) return buildSheetUnitsSection(unitPlacements);
+    return buildSection(
       "units",
       "Units",
       // Remark last, as the sheet places it.
       ["rsr", "acc-plr", "acc-alpha", "remark"],
       UNIT_ORDER,
-      placements.filter(({ unit }) => isUnitRow(unit)),
-    ),
+      unitPlacements,
+    );
+  };
+
+  const sections = [
+    buildUnitsSection(placements.filter(isUnitPlacement)),
     buildSection(
       "positions",
       "Tower & support",
       ["duty", "remark"],
       POSITION_ORDER,
-      placements.filter(({ unit }) => !isUnitRow(unit)),
+      placements.filter((placement) => !isUnitPlacement(placement)),
     ),
   ].filter((section): section is GridSection => section !== null);
 

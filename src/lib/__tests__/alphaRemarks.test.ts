@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { applyAlphaRemarks, parseAlphaRemark } from "@/lib/alphaRemarks";
+import { applyAlphaRemarks, dutyUnit, parseAlphaRemark } from "@/lib/alphaRemarks";
 import { buildRosterGrid } from "@/lib/rosterGrid";
 import type { RosterEntry } from "@/hooks/useRosters";
 
@@ -62,19 +62,24 @@ describe("applyAlphaRemarks", () => {
   const byName = (rows: RosterEntry[], name: string) =>
     rows.find((entry) => entry.employee_name.startsWith(name))!;
 
-  it("moves the Alpha controller to the sector the remark names", () => {
+  it("tells the Alpha controller the sector the remark names", () => {
     const out = applyAlphaRemarks(sheet);
-    expect(byName(out, "NAVEEN").unit).toBe("UBN");
-    // Takes the target row's place in the sheet, not the cell's old one.
-    expect(byName(out, "NAVEEN").row_index).toBe(2);
+    expect(byName(out, "NAVEEN").remark_unit).toBe("UBN");
+    expect(dutyUnit(byName(out, "NAVEEN"))).toBe("UBN");
+  });
+
+  it("leaves the controller in the sheet's own cell", () => {
+    const naveen = byName(applyAlphaRemarks(sheet), "NAVEEN");
+    expect(naveen.unit).toBe("UKW+UKN");
+    expect(naveen.row_index).toBe(0);
   });
 
   it("matches OCC to the roster's own OCC row label", () => {
-    expect(byName(applyAlphaRemarks(sheet), "DIPBENDU").unit).toBe("UKW+OCC(S)&OCC(N)");
+    expect(byName(applyAlphaRemarks(sheet), "DIPBENDU").remark_unit).toBe("UKW+OCC(S)&OCC(N)");
   });
 
   it("gives a merge over several remarks every sector they name", () => {
-    expect(byName(applyAlphaRemarks(sheet), "MEENA").unit).toBe("UKW+UBN+OCC(S)&OCC(N)");
+    expect(byName(applyAlphaRemarks(sheet), "MEENA").remark_unit).toBe("UKW+UBN+OCC(S)&OCC(N)");
   });
 
   it("leaves the night layout (1st/2nd halves) alone", () => {
@@ -83,25 +88,30 @@ describe("applyAlphaRemarks", () => {
       shift: "Night",
       position: entry.position === "REMARK" ? entry.position : `${entry.position} (1st Half)`,
     }));
-    expect(byName(applyAlphaRemarks(night), "NAVEEN").unit).toBe("UKW+UKN");
+    expect(byName(applyAlphaRemarks(night), "NAVEEN").remark_unit).toBeUndefined();
   });
 
   it("reads a day-layout tab even when its shift cell says NIGHT", () => {
     const night = sheet.map((entry) => ({ ...entry, shift: "NIGHT" }));
-    expect(byName(applyAlphaRemarks(night), "NAVEEN").unit).toBe("UBN");
+    expect(byName(applyAlphaRemarks(night), "NAVEEN").remark_unit).toBe("UBN");
   });
 
   it("does not touch another team's roster", () => {
     const other = [...sheet, row({ team: "C", unit: "UBS", position: "REMARK", row_index: 0, employee_name: "UBS ALPHA" })];
-    expect(byName(applyAlphaRemarks(other), "NAVEEN").unit).toBe("UBN");
+    expect(byName(applyAlphaRemarks(other), "NAVEEN").remark_unit).toBe("UBN");
   });
 
-  it("puts the controller in the right row of the grid", () => {
+  it("keeps the controller in their own cell of the grid", () => {
     const grid = buildRosterGrid(applyAlphaRemarks(sheet), DATE, "M", "Morning");
     const units = grid.sections.find((section) => section.key === "units")!;
     const ubn = units.rows.find((gridRow) => gridRow.label === "UBN")!;
-    const alpha = units.columns.findIndex((column) => column.key === "acc-alpha");
-    expect(ubn.cells[alpha].people.map((person) => person.name)).toEqual(["NAVEEN KUMAR YADAV"]);
+    const ukw = units.rows.find((gridRow) => gridRow.label === "UKW")!;
+    const alphaNames = (gridRow: typeof ubn) =>
+      units.columns.flatMap((column, index) =>
+        column.key.startsWith("acc-alpha") ? gridRow.cells[index].people.map((person) => person.name) : [],
+      );
+    expect(alphaNames(ubn)).toEqual([]);
+    expect(alphaNames(ukw)).toContain("NAVEEN KUMAR YADAV");
     // Rows keep the sheet's order.
     expect(units.rows.map((gridRow) => gridRow.label)).toEqual(["UKW", "UKN", "UBN", "URP", "OCC(S)&OCC(N)"]);
   });
@@ -127,7 +137,7 @@ const unitsOf = (rows: RosterEntry[]) =>
   Object.fromEntries(
     rows
       .filter((entry) => entry.position === "ACC ALPHA")
-      .map((entry) => [entry.employee_name.split("/")[0], entry.unit]),
+      .map((entry) => [entry.employee_name.split("/")[0], dutyUnit(entry)]),
   );
 
 describe("the rosters the sheets actually send", () => {
@@ -208,7 +218,7 @@ describe("the rosters the sheets actually send", () => {
       "SOURINDRA DE": "UBN",
       "SATYANK KUMAR PATHAK": "UKE+OCCN & OCC-S",
     });
-    // One cell in the grid for the whole block.
+    // The grid is the sheet: every controller stays in their own cell.
     const grid = buildRosterGrid(out, DATE, "M", "Morning");
     const units = grid.sections.find((section) => section.key === "units")!;
     const alphaColumns = units.columns
@@ -218,11 +228,10 @@ describe("the rosters the sheets actually send", () => {
       const gridRow = units.rows.find((candidate) => candidate.label === label)!;
       return alphaColumns.flatMap((index) => gridRow.cells[index].people.map((person) => person.name));
     };
-    // The UKN/UKW block sits on UKN, spanning UKW; the UBN block moved to UBN.
-    expect(alphaIn("UKN").sort()).toEqual(["ASHUTOSH KUMAR", "PRITHWISH DAS", "VIVEK KUWAR"]);
-    // UKE and OCC are not adjacent, so the UKE/OCC Alpha is parked on UKE.
-    expect(alphaIn("UKE")).toEqual(["SATYANK KUMAR PATHAK"]);
-    expect(alphaIn("UBN").sort()).toEqual(["MEENA KUMARI", "SOURINDRA DE"]);
+    expect(alphaIn("UKN").sort()).toEqual(["PRITHWISH DAS", "VIVEK KUWAR"]);
+    expect(alphaIn("UKW")).toEqual(["ASHUTOSH KUMAR"]);
+    expect(alphaIn("UKE").sort()).toEqual(["MEENA KUMARI", "SOURINDRA DE"]);
+    expect(alphaIn("UBN")).toEqual(["SATYANK KUMAR PATHAK"]);
   });
 
   it("a remark per row, with a controller merged over both", () => {
@@ -255,8 +264,9 @@ describe("live Delta morning", () => {
       row({ unit: "OCCN & OCC-S", position: "RSR", row_index: 8 }),
     ];
     const meena = applyAlphaRemarks(rows).find((entry) => entry.employee_name.startsWith("MEENA"))!;
-    expect(meena.unit).toBe("UBN");
-    expect(meena.row_index).toBe(6);
+    expect(meena.remark_unit).toBe("UBN");
+    expect(meena.unit).toBe("UKE+UGT");
+    expect(meena.row_index).toBe(4);
   });
 });
 
