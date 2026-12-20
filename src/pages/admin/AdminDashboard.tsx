@@ -1,12 +1,10 @@
 import { useState, useCallback, useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { DashboardLayout } from "@/components/DashboardLayout";
-import { StatCard } from "@/components/StatCard";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Board, DonutRing, Pill } from "@/components/dashboard/Board";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Users, Activity, CheckCircle, Settings, FileText, AlertCircle, RefreshCw, CalendarDays, Clock, Terminal, ClipboardList, Trash2, UserCheck, GraduationCap, Languages, Stethoscope, Shield } from "lucide-react";
+import { Users, Activity, CheckCircle, Settings, History, AlertCircle, RefreshCw, CalendarDays, Clock, Terminal, ClipboardList, Trash2, UserCheck, GraduationCap, Languages, Stethoscope, Shield } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useFetchSchedule } from "@/hooks/useEmployeeSchedules";
 import { supabase } from "@/integrations/supabase/client";
@@ -97,7 +95,7 @@ export default function AdminDashboard() {
   const [purging, setPurging] = useState(false);
   const [purgeResult, setPurgeResult] = useState<{ count: number; cutoff: string } | null>(null);
 
-  const { data: scheduleHealth, isLoading: scheduleHealthLoading, refetch: refetchScheduleHealth } = useQuery({
+  const { data: scheduleHealth, isLoading: scheduleHealthLoading, isError: healthError, refetch: refetchScheduleHealth } = useQuery({
     queryKey: scheduleKeys.health(),
     ...SCHEDULE_QUERY_OPTIONS,
     queryFn: async () => {
@@ -532,641 +530,273 @@ export default function AdminDashboard() {
     );
   }, [handleAdminSync, syncRatingData]);
 
-  if (isLoading) {
-    return (
-      <DashboardLayout role="admin">
-        <div className="max-w-full space-y-4 overflow-hidden sm:space-y-6">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Admin Dashboard</h1>
-            <p className="text-sm text-muted-foreground sm:text-base">Welcome back, Administrator</p>
-          </div>
-          <div className="grid gap-3 sm:gap-4 md:grid-cols-2 lg:grid-cols-4">
-            {[...Array(4)].map((_, i) => <Skeleton key={i} className="h-32" />)}
-          </div>
-        </div>
-      </DashboardLayout>
-    );
-  }
+  const syncs = [
+    {
+      name: "Schedule", icon: CalendarDays, mutation: fetchSchedule, run: handleFetchSchedule,
+      description: "Duty schedules from Google Sheets · daily at 19:00 IST",
+    },
+    {
+      name: "Leave", icon: ClipboardList, mutation: fetchLeave, run: handleFetchLeave,
+      description: "CL, RH, NH, CH, Comp Off and OPE duty",
+      missing: !leaveApiUrl && "leave_data_webapp_url",
+    },
+    {
+      name: "Earned leave", icon: CalendarDays, mutation: syncElData, run: handleFetchEl,
+      description: "Earned leave periods",
+      missing: !elApiUrl && "el_data_webapp_url",
+    },
+    {
+      name: "Team codes", icon: Users, mutation: syncTeamCode, run: handleFetchTeamCode,
+      description: "Current shift assignments",
+      missing: !teamCodeApiUrl && "team_code_webapp_url",
+    },
+    {
+      name: "Employee data", icon: UserCheck, mutation: syncEmployeeData, run: handleFetchEmployeeData,
+      description: "Update designations, contacts and ratings, and register new employees",
+      missing: !employeeDataApiUrl && "employee_data_webapp_url",
+    },
+    {
+      name: "Training", icon: GraduationCap, mutation: syncTrainingData, run: handleFetchTraining,
+      description: "Training, OJTI, examiner records and validity",
+      source: trainingApiUrl || "Built-in training source",
+    },
+    {
+      name: "ELPA", icon: Languages, mutation: syncElpaData, run: handleFetchElpa,
+      description: "Language proficiency levels and validity",
+      missing: !elpaApiUrl && "elpa_data_webapp_url",
+    },
+    {
+      name: "Medical", icon: Stethoscope, mutation: syncMedicalData, run: handleFetchMedical,
+      description: "Medical examination dates and validity",
+      missing: !medicalApiUrl && "medical_data_webapp_url",
+    },
+    {
+      name: "Ratings", icon: Shield, mutation: syncRatingData, run: handleFetchRating,
+      description: "Ratings and proficiency records",
+      missing: !ratingApiUrl && "rating_data_webapp_url",
+    },
+  ];
+  const approved = totalUsers - pendingApprovals.length;
+  const disabled = users.filter(u => u.login === "disabled").length;
 
   return (
     <DashboardLayout role="admin">
-        <div className="max-w-full space-y-4 overflow-hidden sm:space-y-6 [&_button]:min-w-0 [&_button]:whitespace-normal [&_code]:break-all [&_code]:whitespace-normal">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Admin Dashboard</h1>
-          <p className="text-sm text-muted-foreground sm:text-base">Welcome back, Administrator</p>
+      <div className="space-y-4 md:space-y-6 [overflow-wrap:anywhere]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-lg font-semibold md:text-xl">Admin Dashboard</h1>
+          <nav aria-label="Quick actions" className="flex flex-wrap items-center gap-3 text-xs font-medium text-blue-600 dark:text-blue-400 sm:gap-5 sm:text-sm">
+            <Link className="flex items-center gap-1 hover:underline" to="/admin/users"><Users className="size-4" /> Users</Link>
+            <a className="flex items-center gap-1 hover:underline" href="#monitoring"><Activity className="size-4" /> Reports</a>
+            <Link className="flex items-center gap-1 hover:underline" to="/admin/settings"><Settings className="size-4" /> Settings</Link>
+          </nav>
         </div>
 
-        {accountsError ? (
-          <Card className="space-y-2 p-4" role="alert">
-            <p>Unable to load accounts, sign-ins and login controls.</p>
-            <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
-          </Card>
-        ) : <>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
-            <StatCard
-              title="Total Users"
-              value={totalUsers}
-              icon={Users}
-              description="Employee profiles"
-            />
-            <StatCard
-              title="Active Shifts"
-              value="6"
-              icon={Activity}
-              description="General + A-E"
-            />
-            <StatCard
-              title="Pending Approvals"
-              value={pendingApprovals.length}
-              icon={AlertCircle}
-              description="Registration requests"
-            />
-            <StatCard
-              title="Disabled Logins"
-              value={users.filter(u => u.login === "disabled").length}
-              icon={Shield}
-              description="Disabled from Missing from API"
-            />
-          </div>
+        <div className="grid gap-4 md:gap-6 lg:grid-cols-2">
+          <Board title="User Accounts" className="flex flex-col" subtitle="Employee profiles" icon={<Users />}
+            iconClass="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400">
+            {isLoading ? <Skeleton className="h-32" /> : accountsError ? (
+              <div role="alert" className="space-y-3 text-sm">
+                <p>Unable to load accounts, sign-ins and login controls.</p>
+                <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
+              </div>
+            ) : (
+              <div className="flex flex-1 items-center justify-around gap-4 py-2">
+                <DonutRing total={totalUsers} label={`${approved} approved and ${pendingApprovals.length} pending out of ${totalUsers} users`}
+                  segments={[
+                    { value: approved, className: "stroke-blue-500" },
+                    { value: pendingApprovals.length, className: "stroke-amber-400" },
+                  ]}>
+                  <span className="text-lg font-bold md:text-2xl">{totalUsers}</span>
+                  <span className="text-[10px] text-muted-foreground md:text-xs">Total users</span>
+                </DonutRing>
+                <dl className="max-w-xs flex-1 space-y-3 text-xs sm:text-sm">
+                  <div className="flex justify-between gap-2">
+                    <dt className="flex items-center gap-2"><span className="size-2 rounded-full bg-blue-500" />Approved</dt>
+                    <dd className="font-semibold">{approved}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="flex items-center gap-2"><span className="size-2 rounded-full bg-amber-400" />Pending</dt>
+                    <dd className="font-semibold">{pendingApprovals.length}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2 border-t pt-3">
+                    <dt>Disabled logins</dt><dd className="font-semibold">{disabled}</dd>
+                  </div>
+                </dl>
+              </div>
+            )}
+          </Board>
 
-          <MissingAccounts users={users} />
-          <ActivityOverview users={users} logs={apiLogs} updatedAt={dataUpdatedAt} />
-        </>}
+          <Board title="Schedule Sync" subtitle="Daily at 19:00 IST" icon={<CalendarDays />}
+            iconClass="bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400"
+            extra={<Button size="icon" variant="ghost" aria-label="Refresh schedule status" onClick={() => refetchScheduleHealth()}>
+              <RefreshCw className="size-4" />
+            </Button>}>
+            {scheduleHealthLoading ? <Skeleton className="h-32" /> : healthError ? (
+              <p role="alert" className="text-sm">Schedule status unavailable. Refresh to try again.</p>
+            ) : (
+              <div className="space-y-3 text-xs">
+                <div className="grid grid-cols-2 gap-2 sm:gap-3">
+                  <div className="rounded-xl bg-purple-100 p-3 text-purple-800 dark:bg-purple-900/30 dark:text-purple-200">
+                    <p className="font-medium">Schedule rows</p>
+                    <p className="text-xl font-bold">{scheduleHealth?.totalRows.toLocaleString()}</p>
+                    <p>{scheduleHealth?.updatedLast24h.toLocaleString()} changed in 24h</p>
+                  </div>
+                  <div className="rounded-xl bg-blue-100 p-3 text-blue-800 dark:bg-blue-900/30 dark:text-blue-200">
+                    <p className="font-medium">Active shifts</p>
+                    <p className="text-xl font-bold">6</p>
+                    <p>General + A–E</p>
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Pill tone={autoFetchHealthy ? "green" : "amber"}>{autoFetchHealthy ? "Healthy" : "Needs check"}</Pill>
+                  <span>Last success · {lastSyncDate?.toLocaleString() ?? "None logged"}</span>
+                </div>
+                <p className="text-muted-foreground">Last roster change · {lastRosterChange?.toLocaleString() ?? "No records"}</p>
+                <p className="text-muted-foreground">A successful sync within 26 hours counts as healthy, even if no duties changed.</p>
+              </div>
+            )}
+          </Board>
+        </div>
 
-        {/* ── Fetch Schedule + API Log ── */}
-        <div className="grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-2">
-          <Card className="min-w-0">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="flex min-w-0 items-center gap-2 text-base sm:text-lg">
-                <CalendarDays className="h-5 w-5 shrink-0 text-blue-600" />
-                Fetch Schedule
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Pull employee duty schedules from Google Sheets into the database.
-                Auto-runs daily at <strong>19:00 IST</strong>.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 px-4 pb-4 sm:space-y-4 sm:px-6 sm:pb-6">
-              <p className="text-sm text-muted-foreground">
-                This calls the <code className="bg-muted px-1 py-0.5 rounded text-xs">fetch-schedule</code> edge
-                function to sync the latest duty roster from the configured Google Sheet.
-              </p>
-              <Button
-                onClick={handleFetchSchedule}
-                disabled={fetchSchedule.isPending}
-                className="w-full"
-              >
-                {fetchSchedule.isPending ? (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                    Fetching…
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                    Fetch Schedule Now
-                  </>
-                )}
-              </Button>
-              {fetchSchedule.isSuccess && (
-                <p className="text-sm text-green-600 flex items-center gap-1">
-                  <CheckCircle className="h-4 w-4" /> Schedule fetched successfully
-                </p>
-              )}
-              {fetchSchedule.isError && (
-                <p className="text-sm text-red-600 flex items-center gap-1">
-                  <AlertCircle className="h-4 w-4" /> {(fetchSchedule.error as Error)?.message || "Failed to fetch schedule"}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Fetch Leave Data */}
-          <Card className="min-w-0">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="flex min-w-0 items-center gap-2 text-base sm:text-lg">
-                <ClipboardList className="h-5 w-5 shrink-0 text-violet-600" />
-                Fetch Leave Data
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Import official leave register from Google Sheets into the database.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 px-4 pb-4 sm:space-y-4 sm:px-6 sm:pb-6">
-              <p className="text-sm text-muted-foreground">
-                This calls the <code className="bg-muted px-1 py-0.5 rounded text-xs">fetch-leave-data</code> edge
-                function to sync CL, RH, NH, CH, Comp Off, and OPE duty records.
-              </p>
-              <Button
-                onClick={handleFetchLeave}
-                disabled={fetchLeave.isPending || !leaveApiUrl}
-                className="w-full"
-              >
-                {fetchLeave.isPending ? (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                    Fetching…
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                    Fetch Leave Data Now
-                  </>
-                )}
-              </Button>
-              {!leaveApiUrl && (
-                <p className="text-xs text-amber-600">
-                  Leave API URL not configured. Set <code className="bg-muted px-1 py-0.5 rounded text-xs">leave_data_webapp_url</code> in Admin Settings.
-                </p>
-              )}
-              {fetchLeave.isSuccess && (
-                <p className="text-sm text-green-600 flex items-center gap-1">
-                  <CheckCircle className="h-4 w-4" /> Leave data fetched successfully
-                </p>
-              )}
-              {fetchLeave.isError && (
-                <p className="text-sm text-red-600 flex items-center gap-1">
-                  <AlertCircle className="h-4 w-4" /> {(fetchLeave.error as Error)?.message || "Failed to fetch leave data"}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Fetch Earned Leave Data */}
-          <Card className="min-w-0">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="flex min-w-0 items-center gap-2 text-base sm:text-lg">
-                <ClipboardList className="h-5 w-5 shrink-0 text-teal-600" />
-                Fetch Earned Leave Data
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Import earned leave (EL) records from the configured webapp URL.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 px-4 pb-4 sm:space-y-4 sm:px-6 sm:pb-6">
-              <p className="text-sm text-muted-foreground">
-                This calls the <code className="bg-muted px-1 py-0.5 rounded text-xs">fetch-el-data</code> edge
-                function to sync EL leave periods.
-              </p>
-              <Button
-                onClick={handleFetchEl}
-                disabled={syncElData.isPending || !elApiUrl}
-                className="w-full"
-              >
-                {syncElData.isPending ? (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                    Fetching…
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                    Fetch EL Data Now
-                  </>
-                )}
-              </Button>
-              {syncElData.isSuccess && (
-                <p className="text-sm text-green-600 flex items-center gap-1">
-                  <CheckCircle className="h-4 w-4" /> EL data fetched successfully
-                </p>
-              )}
-              {!elApiUrl && (
-                <p className="text-xs text-amber-600">
-                  EL API URL not configured. Set <code className="bg-muted px-1 py-0.5 rounded text-xs">el_data_webapp_url</code> in Admin Settings.
-                </p>
-              )}
-              {syncElData.isError && (
-                <p className="text-sm text-red-600 flex items-center gap-1">
-                  <AlertCircle className="h-4 w-4" /> {(syncElData.error as Error)?.message || "Failed to fetch EL data"}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Fetch Team Code Data */}
-          <Card className="min-w-0">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="flex min-w-0 items-center gap-2 text-base sm:text-lg">
-                <Users className="h-5 w-5 shrink-0 text-orange-600" />
-                Fetch Team Code Data
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Import team code (shift group) assignments from the configured webapp URL.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 px-4 pb-4 sm:space-y-4 sm:px-6 sm:pb-6">
-              <p className="text-sm text-muted-foreground">
-                This calls the <code className="bg-muted px-1 py-0.5 rounded text-xs">fetch-team-code</code> edge
-                function to update each employee's current_shift in profiles.
-              </p>
-              <Button
-                onClick={handleFetchTeamCode}
-                disabled={syncTeamCode.isPending || !teamCodeApiUrl}
-                className="w-full"
-              >
-                {syncTeamCode.isPending ? (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                    Fetching…
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                    Fetch Team Codes Now
-                  </>
-                )}
-              </Button>
-              {!teamCodeApiUrl && (
-                <p className="text-xs text-amber-600">
-                  Team Code API URL not configured. Set <code className="bg-muted px-1 py-0.5 rounded text-xs">team_code_webapp_url</code> in Admin Settings.
-                </p>
-              )}
-              {syncTeamCode.isSuccess && (
-                <p className="text-sm text-green-600 flex items-center gap-1">
-                  <CheckCircle className="h-4 w-4" /> Team codes synced successfully
-                </p>
-              )}
-              {syncTeamCode.isError && (
-                <p className="text-sm text-red-600 flex items-center gap-1">
-                  <AlertCircle className="h-4 w-4" /> {(syncTeamCode.error as Error)?.message || "Failed to fetch team codes"}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Fetch Employee Data */}
-          <Card className="min-w-0">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="flex min-w-0 items-center gap-2 text-base sm:text-lg">
-                <UserCheck className="h-5 w-5 shrink-0 text-indigo-600" />
-                Fetch Employee Data
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Sync employee details, ratings, designations, and register new employees from the configured webapp.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 px-4 pb-4 sm:space-y-4 sm:px-6 sm:pb-6">
-              <p className="text-sm text-muted-foreground">
-                This calls the <code className="bg-muted px-1 py-0.5 rounded text-xs">fetch-employee-data</code> edge
-                function to update designations, contacts, ratings, and auto-register new employees.
-              </p>
-              <Button
-                onClick={handleFetchEmployeeData}
-                disabled={syncEmployeeData.isPending || !employeeDataApiUrl}
-                className="w-full"
-              >
-                {syncEmployeeData.isPending ? (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                    Syncing…
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                    Fetch Employee Data Now
-                  </>
-                )}
-              </Button>
-              {!employeeDataApiUrl && (
-                <p className="text-xs text-amber-600">
-                  Employee Data API URL not configured. Set <code className="bg-muted px-1 py-0.5 rounded text-xs">employee_data_webapp_url</code> in Admin Settings.
-                </p>
-              )}
-              {syncEmployeeData.isSuccess && (
-                <p className="text-sm text-green-600 flex items-center gap-1">
-                  <CheckCircle className="h-4 w-4" /> Employee data synced successfully
-                </p>
-              )}
-              {syncEmployeeData.isError && (
-                <p className="text-sm text-red-600 flex items-center gap-1">
-                  <AlertCircle className="h-4 w-4" /> {(syncEmployeeData.error as Error)?.message || "Failed to sync employee data"}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="min-w-0">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="flex min-w-0 items-center gap-2 text-base sm:text-lg">
-                <GraduationCap className="h-5 w-5 shrink-0 text-sky-600" />
-                Fetch Training Data
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Import training, OJTI, examiner, and validity records into the training table.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 px-4 pb-4 sm:space-y-4 sm:px-6 sm:pb-6">
-              <p className="text-sm text-muted-foreground">
-                This calls the <code className="bg-muted px-1 py-0.5 rounded text-xs">fetch-training-data</code> edge
-                function and upserts the latest training records into <code className="bg-muted px-1 py-0.5 rounded text-xs">employee_training_records</code>.
-              </p>
-              <Button
-                onClick={handleFetchTraining}
-                disabled={syncTrainingData.isPending}
-                className="w-full"
-              >
-                {syncTrainingData.isPending ? (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                    Fetching…
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                    Fetch Training Data Now
-                  </>
-                )}
-              </Button>
-              {trainingApiUrl ? (
-                <p className="text-xs text-muted-foreground break-all">
-                  Source URL: {trainingApiUrl}
-                </p>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  Using the built-in default training source because no custom URL is set.
-                </p>
-              )}
-              {syncTrainingData.isSuccess && (
-                <p className="text-sm text-green-600 flex items-center gap-1">
-                  <CheckCircle className="h-4 w-4" /> Training data synced successfully
-                </p>
-              )}
-              {syncTrainingData.isError && (
-                <p className="text-sm text-red-600 flex items-center gap-1">
-                  <AlertCircle className="h-4 w-4" /> {(syncTrainingData.error as Error)?.message || "Failed to fetch training data"}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="min-w-0">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="flex min-w-0 items-center gap-2 text-base sm:text-lg">
-                <Languages className="h-5 w-5 shrink-0 text-violet-600" />
-                Fetch ELPA Data
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Import ELPA level and validity data into the admin database.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 px-4 pb-4 sm:space-y-4 sm:px-6 sm:pb-6">
-              <p className="text-sm text-muted-foreground">
-                This calls the <code className="bg-muted px-1 py-0.5 rounded text-xs">fetch-elpa-data</code> edge
-                function and updates ELPA fields in <code className="bg-muted px-1 py-0.5 rounded text-xs">employee_training_records</code>.
-              </p>
-              <Button
-                onClick={handleFetchElpa}
-                disabled={syncElpaData.isPending || !elpaApiUrl}
-                className="w-full"
-              >
-                {syncElpaData.isPending ? (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                    Fetching…
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                    Fetch ELPA Data Now
-                  </>
-                )}
-              </Button>
-              {!elpaApiUrl && (
-                <p className="text-xs text-amber-600">
-                  ELPA API URL not configured. Set <code className="bg-muted px-1 py-0.5 rounded text-xs">elpa_data_webapp_url</code> in Admin Settings.
-                </p>
-              )}
-              {syncElpaData.isSuccess && (
-                <p className="text-sm text-green-600 flex items-center gap-1">
-                  <CheckCircle className="h-4 w-4" /> ELPA data synced successfully
-                </p>
-              )}
-              {syncElpaData.isError && (
-                <p className="text-sm text-red-600 flex items-center gap-1">
-                  <AlertCircle className="h-4 w-4" /> {(syncElpaData.error as Error)?.message || "Failed to fetch ELPA data"}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="min-w-0">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="flex min-w-0 items-center gap-2 text-base sm:text-lg">
-                <Stethoscope className="h-5 w-5 shrink-0 text-emerald-600" />
-                Fetch Medical Data
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Import medical validity records and last medical dates into the admin database.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 px-4 pb-4 sm:space-y-4 sm:px-6 sm:pb-6">
-              <p className="text-sm text-muted-foreground">
-                This calls the <code className="bg-muted px-1 py-0.5 rounded text-xs">fetch-medical-data</code> edge
-                function and updates medical fields in <code className="bg-muted px-1 py-0.5 rounded text-xs">employee_training_records</code>.
-              </p>
-              <Button
-                onClick={handleFetchMedical}
-                disabled={syncMedicalData.isPending || !medicalApiUrl}
-                className="w-full"
-              >
-                {syncMedicalData.isPending ? (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                    Fetching…
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                    Fetch Medical Data Now
-                  </>
-                )}
-              </Button>
-              {!medicalApiUrl && (
-                <p className="text-xs text-amber-600">
-                  Medical API URL not configured. Set <code className="bg-muted px-1 py-0.5 rounded text-xs">medical_data_webapp_url</code> in Admin Settings.
-                </p>
-              )}
-              {syncMedicalData.isSuccess && (
-                <p className="text-sm text-green-600 flex items-center gap-1">
-                  <CheckCircle className="h-4 w-4" /> Medical data synced successfully
-                </p>
-              )}
-              {syncMedicalData.isError && (
-                <p className="text-sm text-red-600 flex items-center gap-1">
-                  <AlertCircle className="h-4 w-4" /> {(syncMedicalData.error as Error)?.message || "Failed to fetch medical data"}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-          <Card className="min-w-0">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="flex min-w-0 items-center gap-2 text-base sm:text-lg">
-                <Shield className="h-5 w-5 shrink-0 text-amber-600" />
-                Fetch Rating Data
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Import rating and proficiency records into the centralized admin database.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-3 px-4 pb-4 sm:space-y-4 sm:px-6 sm:pb-6">
-              <p className="text-sm text-muted-foreground">
-                This calls the <code className="bg-muted px-1 py-0.5 rounded text-xs">fetch-rating-data</code> edge
-                function and updates rating fields in <code className="bg-muted px-1 py-0.5 rounded text-xs">employee_training_records</code>.
-              </p>
-              <Button
-                onClick={handleFetchRating}
-                disabled={syncRatingData.isPending || !ratingApiUrl}
-                className="w-full"
-              >
-                {syncRatingData.isPending ? (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                    Fetching…
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="mr-2 h-4 w-4" />
-                    Fetch Rating Data Now
-                  </>
-                )}
-              </Button>
-              {!ratingApiUrl && (
-                <p className="text-xs text-amber-600">
-                  Rating API URL not configured. Set <code className="bg-muted px-1 py-0.5 rounded text-xs">rating_data_webapp_url</code> in Admin Settings.
-                </p>
-              )}
-              {syncRatingData.isSuccess && (
-                <p className="text-sm text-green-600 flex items-center gap-1">
-                  <CheckCircle className="h-4 w-4" /> Rating data synced successfully
-                </p>
-              )}
-              {syncRatingData.isError && (
-                <p className="text-sm text-red-600 flex items-center gap-1">
-                  <AlertCircle className="h-4 w-4" /> {(syncRatingData.error as Error)?.message || "Failed to fetch rating data"}
-                </p>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* API Call Log */}
-          <Card className="min-w-0 lg:col-span-2">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="flex min-w-0 items-center gap-2 text-base sm:text-lg">
-                <Terminal className="h-5 w-5 shrink-0 text-gray-600" />
-                API Call Log
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Persistent log of edge function calls from manual syncs and cron jobs
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <div className="max-h-72 overflow-y-auto rounded-lg bg-gray-950 p-2.5 font-mono text-[11px] leading-relaxed sm:p-3 sm:text-xs">
-                {logsLoading ? (
-                  <p className="text-gray-500 text-center py-4">Loading logs…</p>
-                ) : apiLogs.length === 0 ? (
-                  <p className="text-gray-500 text-center py-4">No API calls yet. Trigger a fetch action or wait for the scheduled sync.</p>
-                ) : (
-                  apiLogs.map(log => (
-                    <div key={log.id} className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 border-b border-gray-800/70 py-1.5 last:border-0">
-                      <span className="col-span-2 text-gray-500 sm:col-span-1">{log.timestamp}</span>
-                      <div className="col-span-2 flex min-w-0 items-start gap-1.5 sm:col-span-1">
-                        {log.status === "pending" && (
-                          <span className="shrink-0 text-yellow-400">
-                            <Clock className="mr-0.5 inline h-3 w-3 animate-pulse" />
-                          </span>
-                        )}
-                        {log.status === "success" && (
-                          <span className="shrink-0 text-green-400">OK</span>
-                        )}
-                        {log.status === "error" && (
-                          <span className="shrink-0 text-red-400">ERR</span>
-                        )}
-                        <span
-                          className={`min-w-0 flex-1 break-words ${
-                            log.status === "success" ? "text-green-300"
-                              : log.status === "error" ? "text-red-300"
-                                : "text-yellow-200"
-                          }`}
-                        >
-                          {log.message}
-                        </span>
-                        {log.triggeredBy && (
-                          <span className="hidden shrink-0 text-gray-600 sm:inline">
-                            [{log.triggeredBy}]
-                          </span>
-                        )}
+        {!isLoading && !accountsError && (
+          <>
+            <div className="grid gap-4 md:gap-6 lg:grid-cols-2">
+              <Board title="Pending Approvals" icon={<UserCheck />}
+                iconClass="bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+                extra={<Pill tone={pendingApprovals.length ? "amber" : "green"}>{pendingApprovals.length}</Pill>}>
+                <div className="max-h-80 space-y-3 overflow-y-auto text-sm">
+                  {pendingApprovals.map((approval) => (
+                    <div key={approval.id} className="flex flex-col gap-2 border-b pb-3 last:border-0 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{approval.full_name}</p>
+                        <p className="break-words text-sm text-muted-foreground">
+                          {approval.role || "employee"} - {approval.employee_id}
+                        </p>
+                      </div>
+                      <div className="flex sm:justify-end">
+                        <Button size="sm" className="w-full sm:w-auto" onClick={() => approveUser(approval.id)} disabled={isApproving}>
+                          Approve
+                        </Button>
                       </div>
                     </div>
-                  ))
-                )}
+                  ))}
+                  {pendingApprovals.length === 0 && (
+                    <p className="text-sm text-muted-foreground text-center py-4">
+                      <CheckCircle className="mx-auto mb-2 size-6 text-green-500" />No pending approvals
+                    </p>
+                  )}
+                </div>
+              </Board>
+              <Board title="Recent Registrations" icon={<History />}
+                iconClass="bg-green-100 text-green-700 dark:bg-green-900/40 dark:text-green-300">
+                <div className="space-y-3">
+                  {recentUsers.map((user) => (
+                    <div key={user.id} className="border-b pb-3 last:border-0">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1 basis-28">
+                          <p className="break-words text-sm font-medium">{user.full_name}</p>
+                          <p className="break-words text-xs text-muted-foreground">
+                            {user.employee_id} · {user.role || "employee"}
+                          </p>
+                        </div>
+                        <Pill tone={user.login === "disabled" ? "red" : user.login !== "enabled" ? "slate" : user.approved ? "green" : "amber"}>
+                          {loginLabel(user)}
+                        </Pill>
+                      </div>
+                    </div>
+                  ))}
+                  {recentUsers.length === 0 && (
+                    <p className="text-sm text-muted-foreground text-center py-4">
+                      No users registered yet
+                    </p>
+                  )}
+                </div>
+              </Board>
+            </div>
+            <MissingAccounts users={users} />
+          </>
+        )}
+
+        <Board title="Data Sync" subtitle="Manual imports" icon={<RefreshCw />}
+          iconClass="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400"
+          extra={<Link className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400" to="/admin/cron-jobs">Cron jobs →</Link>}>
+          <div className="grid gap-x-8 lg:grid-cols-2">
+            {syncs.map(({ name, icon: Icon, description, mutation, run, missing, source }) => (
+              <div key={name} className="flex min-w-0 items-center gap-3 border-t py-3">
+                <Icon className="hidden size-4 shrink-0 text-muted-foreground sm:block" />
+                <div className="min-w-0 flex-1 text-xs">
+                  <h3 className="text-sm font-medium">{name}</h3>
+                  <p className="text-muted-foreground">{description}</p>
+                  {source && <details className="mt-1 text-muted-foreground">
+                    <summary className="cursor-pointer">Training source</summary>{source}
+                  </details>}
+                  {missing && <Link to="/admin/settings" className="text-amber-700 underline dark:text-amber-400">
+                    Configure {missing} in Settings
+                  </Link>}
+                  {mutation.isSuccess && <p role="status" className="text-green-700 dark:text-green-400">Synced successfully</p>}
+                  {mutation.isError && <p role="alert" className="text-destructive">{mutation.error?.message || "Sync failed"}</p>}
+                </div>
+                <Button size="sm" variant="outline" aria-label={`Sync ${name}`} disabled={mutation.isPending || !!missing} onClick={run}>
+                  <RefreshCw className={mutation.isPending ? "mr-2 size-3 animate-spin" : "mr-2 size-3"} />
+                  {mutation.isPending ? "Syncing…" : "Sync"}
+                </Button>
               </div>
-            </CardContent>
-          </Card>
-        </div>
+            ))}
+          </div>
+        </Board>
 
-        <Card className="min-w-0">
-          <CardHeader className="space-y-1.5 p-4 sm:p-6">
-            <CardTitle className="flex flex-col gap-2 text-base sm:flex-row sm:items-center sm:justify-between sm:text-lg">
-              <span>Automatic Schedule Fetch Status</span>
-              <Badge variant={autoFetchHealthy ? "default" : "destructive"}>
-                {autoFetchHealthy ? "Healthy" : "Needs Check"}
-              </Badge>
-            </CardTitle>
-            <CardDescription className="text-xs sm:text-sm">
-              Runtime health view for daily automatic schedule sync
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3 px-4 pb-4 text-sm sm:px-6 sm:pb-6">
-            {scheduleHealthLoading ? (
-              <Skeleton className="h-20 w-full" />
+        <Board title="API Call Log" subtitle="Manual syncs and cron jobs" icon={<Terminal />}>
+          <div className="max-h-72 overflow-y-auto rounded-lg bg-gray-950 p-2.5 font-mono text-[11px] leading-relaxed sm:p-3 sm:text-xs">
+            {logsLoading ? (
+              <p className="text-gray-400 text-center py-4">Loading logs…</p>
+            ) : apiLogs.length === 0 ? (
+              <p className="text-gray-400 text-center py-4">No API calls yet. Trigger a fetch action or wait for the scheduled sync.</p>
             ) : (
-              <>
-                <p>
-                  Last successful sync:{" "}
-                  <span className="font-medium">
-                    {lastSyncDate ? lastSyncDate.toLocaleString() : "No successful sync logged"}
-                  </span>
-                </p>
-                <p>
-                  Last roster change:{" "}
-                  <span className="font-medium">
-                    {lastRosterChange ? lastRosterChange.toLocaleString() : "No schedule records found"}
-                  </span>
-                </p>
-                <p>
-                  Rows changed in last 24h:{" "}
-                  <span className="font-medium">{scheduleHealth?.updatedLast24h ?? 0}</span>
-                </p>
-                <p>
-                  Total schedule rows:{" "}
-                  <span className="font-medium">{scheduleHealth?.totalRows ?? 0}</span>
-                </p>
-                <p className="text-muted-foreground">
-                  Automatic sync is considered healthy when a sync has succeeded within the last 26 hours. Only rows
-                  whose duty actually changed are rewritten, so a quiet roster is normal.
-                </p>
-              </>
+              apiLogs.map(log => (
+                <div key={log.id} className="grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5 border-b border-gray-800/70 py-1.5 last:border-0">
+                  <span className="col-span-2 text-gray-400 sm:col-span-1">{log.timestamp}</span>
+                  <div className="col-span-2 flex min-w-0 items-start gap-1.5 sm:col-span-1">
+                    {log.status === "pending" && (
+                      <span className="shrink-0 text-yellow-400">
+                        <Clock className="mr-0.5 inline h-3 w-3 animate-pulse" />
+                      </span>
+                    )}
+                    {log.status === "success" && (
+                      <span className="shrink-0 text-green-400">OK</span>
+                    )}
+                    {log.status === "error" && (
+                      <span className="shrink-0 text-red-400">ERR</span>
+                    )}
+                    <span
+                      className={`min-w-0 flex-1 break-words ${
+                        log.status === "success" ? "text-green-300"
+                          : log.status === "error" ? "text-red-300"
+                            : "text-yellow-200"
+                      }`}
+                    >
+                      {log.message}
+                    </span>
+                    {log.triggeredBy && (
+                      <span className="hidden max-w-[25%] text-gray-400 sm:inline">
+                        [{log.triggeredBy}]
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))
             )}
-            <Button variant="outline" className="w-full sm:w-auto" onClick={() => refetchScheduleHealth()}>
-              <RefreshCw className="mr-2 h-4 w-4" />
-              Refresh Status
-            </Button>
-          </CardContent>
-        </Card>
+          </div>
+        </Board>
 
-        {/* ── Purge Old Roster Data ── */}
-        <Card className="min-w-0">
-          <CardHeader className="space-y-1.5 p-4 sm:p-6">
-            <CardTitle className="flex min-w-0 items-center gap-2 text-base sm:text-lg">
-              <Trash2 className="h-5 w-5 shrink-0 text-red-600" />
-              Purge Old Roster Data
-            </CardTitle>
-            <CardDescription className="text-xs sm:text-sm">
-              Delete roster entries older than 7 days to keep the database lean.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3 px-4 pb-4 sm:space-y-4 sm:px-6 sm:pb-6">
+        <section id="monitoring" className="scroll-mt-24">
+          {isLoading ? <Skeleton className="h-32" /> : accountsError ? (
+            <p className="text-sm text-muted-foreground">Reports unavailable until accounts load.</p>
+          ) : <ActivityOverview users={users} logs={apiLogs} updatedAt={dataUpdatedAt} />}
+        </section>
+
+        <Board title="Purge Old Roster Data" icon={<Trash2 />}
+          iconClass="bg-red-100 text-red-600 dark:bg-red-900/40 dark:text-red-400">
+          <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
               This will permanently delete all rows in the <code className="bg-muted px-1 py-0.5 rounded text-xs">rosters</code> table
               with a date before{" "}
@@ -1196,7 +826,7 @@ export default function AdminDashboard() {
                   setPurging(false);
                 }
               }}
-              className="w-full"
+              className="h-auto w-full whitespace-normal sm:w-auto"
             >
               {purging ? (
                 <>
@@ -1220,108 +850,8 @@ export default function AdminDashboard() {
                 <AlertCircle className="h-4 w-4" /> {purgeResult.cutoff}
               </p>
             )}
-          </CardContent>
-        </Card>
-
-        <div className="grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-2">
-          <Card className="min-w-0">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="flex items-center justify-between gap-3 text-base sm:text-lg">
-                <span>Pending Approvals</span>
-                <Badge variant="secondary">{pendingApprovals.length}</Badge>
-              </CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Review and approve user registrations
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <div className="space-y-3 sm:space-y-4">
-                {pendingApprovals.map((approval) => (
-                  <div key={approval.id} className="flex flex-col gap-2 border-b pb-3 last:border-0 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="min-w-0">
-                      <p className="break-words font-medium">{approval.full_name}</p>
-                      <p className="break-words text-sm text-muted-foreground">
-                        {approval.role || "employee"} - {approval.employee_id}
-                      </p>
-                    </div>
-                    <div className="flex sm:justify-end">
-                      <Button size="sm" className="w-full sm:w-auto" onClick={() => approveUser(approval.id)} disabled={isApproving}>
-                        Approve
-                      </Button>
-                    </div>
-                  </div>
-                ))}
-                {pendingApprovals.length === 0 && (
-                  <p className="text-sm text-muted-foreground text-center py-4">
-                    {accountsError ? "Accounts unavailable" : "No pending approvals"}
-                  </p>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="min-w-0">
-            <CardHeader className="space-y-1.5 p-4 sm:p-6">
-              <CardTitle className="text-base sm:text-lg">Recent Registrations</CardTitle>
-              <CardDescription className="text-xs sm:text-sm">
-                Latest users in the system
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="px-4 pb-4 sm:px-6 sm:pb-6">
-              <div className="space-y-3 sm:space-y-4">
-                {recentUsers.map((user) => (
-                  <div key={user.id} className="border-b pb-3 last:border-0">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="break-words text-sm font-medium">{user.full_name}</p>
-                        <p className="break-words text-xs text-muted-foreground">
-                          {user.employee_id} · {user.role || "employee"}
-                        </p>
-                      </div>
-                      <Badge variant={user.approved ? "default" : "secondary"} className="shrink-0">
-                        {loginLabel(user)}
-                      </Badge>
-                    </div>
-                  </div>
-                ))}
-                {recentUsers.length === 0 && (
-                  <p className="text-sm text-muted-foreground text-center py-4">
-                    {accountsError ? "Accounts unavailable" : "No users registered yet"}
-                  </p>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        <Card className="min-w-0">
-          <CardHeader className="space-y-1.5 p-4 sm:p-6">
-            <CardTitle className="text-base sm:text-lg">Quick Actions</CardTitle>
-            <CardDescription className="text-xs sm:text-sm">
-              Common administrative tasks
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="px-4 pb-4 sm:px-6 sm:pb-6">
-            <div className="grid gap-3 sm:grid-cols-3 sm:gap-4">
-              <Link to="/admin/users">
-                <Button variant="outline" className="h-16 w-full gap-2 sm:h-20 sm:flex-col">
-                  <Users className="h-5 w-5 sm:h-6 sm:w-6" />
-                  User Management
-                </Button>
-              </Link>
-              <Link to="/admin/settings">
-                <Button variant="outline" className="h-16 w-full gap-2 sm:h-20 sm:flex-col">
-                  <Settings className="h-5 w-5 sm:h-6 sm:w-6" />
-                  System Settings
-                </Button>
-              </Link>
-              <Button variant="outline" className="h-16 w-full gap-2 sm:h-20 sm:flex-col">
-                <FileText className="h-5 w-5 sm:h-6 sm:w-6" />
-                Generate Reports
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+          </div>
+        </Board>
       </div>
     </DashboardLayout>
   );

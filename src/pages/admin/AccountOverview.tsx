@@ -5,10 +5,9 @@ import { Activity, AlertCircle } from "lucide-react";
 import { toast } from "sonner";
 import { loginLabel, type DashboardAccount } from "@/hooks/useDashboardAccounts";
 import { invokeEdgeFunction } from "@/lib/invokeEdgeFunction";
-import { Badge } from "@/components/ui/badge";
+import { Board, Pill } from "@/components/dashboard/Board";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -46,19 +45,18 @@ export function MissingAccounts({ users }: { users: DashboardAccount[] }) {
   const enabling = target?.login === "disabled";
   const action = enabling ? "Enable login" : "Disable login";
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
-          <AlertCircle className="size-5 text-amber-600" /> Missing from API
-          <Badge variant="secondary">{accounts.filter(u => u.missing).length}</Badge>
-          <Button variant="outline" size="sm" className="ml-auto" aria-expanded={!collapsed}
-            onClick={() => setCollapsed(!collapsed)}>{collapsed ? "Show" : "Collapse"}</Button>
-        </CardTitle>
-        <CardDescription>
-          {accounts.filter(u => u.login === "disabled").length} disabled here. Accounts stay disabled even if they return in a later sync.
-        </CardDescription>
-      </CardHeader>
-      {!collapsed && <CardContent className="max-h-80 divide-y overflow-y-auto">
+    <Board
+      title="Missing from API"
+      icon={<AlertCircle />}
+      iconClass="bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
+      extra={<Button variant="outline" size="sm" aria-expanded={!collapsed}
+        onClick={() => setCollapsed(!collapsed)}>{collapsed ? "Show" : "Collapse"}</Button>}
+    >
+      <p className="text-xs text-muted-foreground">
+        {accounts.filter(u => u.missing).length} missing · {accounts.filter(u => u.login === "disabled").length} disabled here.
+        Accounts stay disabled even if they return in a later sync.
+      </p>
+      {!collapsed && <div className="mt-2 max-h-80 divide-y overflow-y-auto">
         {accounts.map(account => (
           <div key={account.id} className="flex flex-wrap items-center gap-3 py-3 text-sm">
             <div className="min-w-0 flex-auto">
@@ -67,7 +65,7 @@ export function MissingAccounts({ users }: { users: DashboardAccount[] }) {
                 {[account.employee_id, account.designation, !account.missing && "Back in API", account.is_admin && "Protected admin"].filter(Boolean).join(" · ")}
               </p>
             </div>
-            <Badge variant={account.login === "disabled" ? "destructive" : "secondary"}>{loginLabel(account)}</Badge>
+            <Pill tone={account.login === "disabled" ? "red" : "slate"}>{loginLabel(account)}</Pill>
             {!account.is_admin && ["enabled", "disabled"].includes(account.login) && (
               <Button size="sm" variant="outline" disabled={change.isPending}
                 onClick={() => setTarget(account)}>
@@ -77,7 +75,7 @@ export function MissingAccounts({ users }: { users: DashboardAccount[] }) {
             )}
           </div>
         ))}
-      </CardContent>}
+      </div>}
       <AlertDialog open={!!target} onOpenChange={open => { if (!open) setTarget(null); }}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -93,7 +91,7 @@ export function MissingAccounts({ users }: { users: DashboardAccount[] }) {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Card>
+    </Board>
   );
 }
 
@@ -117,14 +115,15 @@ export function ActivityOverview({ users, logs, updatedAt }: {
     ["App load on this device", navigation?.loadEventEnd ? `${Math.round(navigation.loadEventEnd)} ms` : "—"],
   ];
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-lg"><Activity className="size-5" /> Analytics &amp; Monitoring</CardTitle>
-        <CardDescription>Account activity, recent API calls and browser performance. Team reports show installs and feature usage.</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <Board
+      title="Analytics & Monitoring"
+      subtitle="Sign-ins, API calls and web performance"
+      icon={<Activity />}
+      iconClass="bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400"
+    >
+      <div className="space-y-4">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          {metrics.map(([label, value]) => <div key={label}>
+          {metrics.map(([label, value]) => <div key={label} className="rounded-lg bg-muted/50 p-3">
             <p className="text-xs text-muted-foreground">{label}</p>
             <p className="text-lg font-semibold tabular-nums">{value}</p>
           </div>)}
@@ -144,7 +143,7 @@ export function ActivityOverview({ users, logs, updatedAt }: {
           </div>
         </div>}
         <MonitoringReport users={users} />
-      </CardContent>
-    </Card>
+      </div>
+    </Board>
   );
 }
