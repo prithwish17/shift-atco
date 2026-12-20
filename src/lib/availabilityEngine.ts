@@ -26,7 +26,6 @@ import {
   SHIFTS,
   buildCoverageBase,
   cellKey,
-  deficitsFor,
   groupLabel,
   mutationDelta,
   requiredFor,
@@ -39,9 +38,10 @@ import {
   rankOptions,
   type CoverOption,
   type FairnessHistory,
+  type SecondDuty,
 } from "@/lib/compliance/ladder";
 import { buildDayManpower, type DayManpower } from "@/lib/compliance/manpower";
-import { buildTimelines, classifyDuty, originLabel, type ShiftCode } from "@/lib/compliance/rosterState";
+import { buildTimelines, classifyDuty, type ShiftCode } from "@/lib/compliance/rosterState";
 
 export type { ShiftCode } from "@/lib/compliance/rosterState";
 export type { CoverOption } from "@/lib/compliance/ladder";
@@ -169,6 +169,7 @@ export interface FindAvailabilityArgs {
   date: string;
   shift: ShiftCode;
   rating: RatingFilter;
+  secondDuty?: SecondDuty;
   history?: Map<string, FairnessHistory>;
   /**
    * Duty changes staged in this sitting but not yet written. Every suggestion is
@@ -195,13 +196,13 @@ export function findAvailability({
   shift,
   rating,
   history,
+  secondDuty,
   pending = [],
 }: FindAvailabilityArgs): AvailabilityResult {
   const timelines = buildTimelines(members);
-  const nextDay = iso(date, 1);
-
-  // A night-break writes to the following day too, so both must be in the snapshot.
-  const base = buildCoverageBase(members, [date, nextDay]);
+  // Include all donor and receiving dates, including the replacement Afternoon.
+  const dates = shift === "N" ? [date, iso(date, 1), iso(date, 2), iso(date, 3)] : [date, iso(date, 1)];
+  const base = buildCoverageBase(members, dates);
   const stagedShifts = new Set<string>();
 
   // Staged picks move BOTH halves of the model: the timeline the duty rules are
@@ -252,6 +253,7 @@ export function findAvailability({
       targetShift: shift,
       base,
       fairness,
+      secondDuty,
     })) {
       (option.blocked ? blocked : options).push(option);
     }
@@ -269,7 +271,7 @@ export function findAvailability({
     shift,
     ratingLabel: ratingFilterLabel(rating),
     options: ranked,
-    rungs: groupByRung(ranked),
+    rungs: groupByRung(ranked, shift),
     blocked: rankOptions(blocked),
     alreadyCovering,
     dayManpower,
@@ -279,12 +281,12 @@ export function findAvailability({
 }
 
 /** Group ranked options into display sections, preserving rung order. */
-function groupByRung(options: CoverOption[]): RungGroup[] {
+function groupByRung(options: CoverOption[], shift: ShiftCode): RungGroup[] {
   const groups: RungGroup[] = [];
   for (const option of options) {
     const last = groups[groups.length - 1];
     if (last && last.rung === option.rung) last.options.push(option);
-    else groups.push({ rung: option.rung, label: option.strategyLabel, options: [option] });
+    else groups.push({ rung: option.rung, label: shift === "N" && option.rung === 2 ? "Afternoon to Night" : option.strategyLabel, options: [option] });
   }
   return groups;
 }

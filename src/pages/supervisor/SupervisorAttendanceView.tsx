@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { ChevronLeft, ChevronRight, FileDown, Filter, Loader2, Pencil, RefreshCcw, Search, X } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileDown, Filter, Loader2, Pencil, RefreshCcw, Search, CalendarCheck, ArrowUpDown } from "lucide-react";
 import { format } from "date-fns";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { Input } from "@/components/ui/input";
@@ -11,7 +11,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { DUTY_CODES } from "@/hooks/useEmployeeSchedules";
 import { useIsMobile } from "@/hooks/use-mobile";
-import { scheduleKeys, SCHEDULE_QUERY_OPTIONS } from "@/lib/scheduleQueryConfig";
+import { Pill } from "@/components/dashboard/Board";
+import { cn } from "@/lib/utils";
 import { logSupervisorEdit } from "@/lib/supervisorAuditLog";
 import { useUsers } from "@/hooks/useUsers";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -29,23 +30,17 @@ interface AttendanceEntry {
   id: string;
   user_id: string;
   attendance_date: string;
+  time_in: string | null;
+  time_out: string | null;
   comments: string | null;
   status: "present" | "absent" | "late" | "on_leave";
 }
 
-interface GridScrollMetrics {
-  scrollLeft: number;
-  scrollWidth: number;
-  clientWidth: number;
-  trackWidth: number;
-}
-
 const DEFAULT_TEAMS = ["A", "B", "C", "D", "E", "G"];
-const ROW_H = "h-[44px]";
 const ROW_PX = 44;
-const DATE_COL_PX = 112;
+const DATE_COL_PX = 64;
 const ROW_OVERSCAN = 10;
-const EDITABLE_ATTENDANCE_CODES = [...DUTY_CODES, "OFF", "ABS", "LATE"] as const;
+const EDITABLE_ATTENDANCE_CODES = [...DUTY_CODES.map(code => code.toUpperCase()), "P", "OFF", "ABS", "LATE"];
 
 const normalizeTeam = (value: string | null | undefined) => {
   const normalized = (value || "").trim().toUpperCase();
@@ -84,96 +79,45 @@ const resolveAttendanceCode = (entry?: AttendanceEntry) => {
 
 const getAttendanceColor = (code: string) => {
   switch (code?.toUpperCase()) {
-    case "G": return "bg-teal-50 text-teal-800 border-teal-300";
-    case "M": return "bg-sky-50 text-sky-800 border-sky-300";
-    case "A": return "bg-orange-50 text-orange-800 border-orange-300";
-    case "N": return "bg-violet-50 text-violet-800 border-violet-300";
-    case "NO": return "bg-fuchsia-50 text-fuchsia-800 border-fuchsia-300";
-    case "CO": return "bg-purple-50 text-purple-800 border-purple-300";
+    case "G": return "bg-teal-50 text-teal-800 border-teal-300 dark:bg-teal-900/40 dark:text-teal-200 dark:border-teal-800";
+    case "M": return "bg-sky-50 text-sky-800 border-sky-300 dark:bg-sky-900/40 dark:text-sky-200 dark:border-sky-800";
+    case "A": return "bg-orange-50 text-orange-800 border-orange-300 dark:bg-orange-900/40 dark:text-orange-200 dark:border-orange-800";
+    case "N": return "bg-violet-50 text-violet-800 border-violet-300 dark:bg-violet-900/40 dark:text-violet-200 dark:border-violet-800";
+    case "NO": return "bg-fuchsia-50 text-fuchsia-800 border-fuchsia-300 dark:bg-fuchsia-900/40 dark:text-fuchsia-200 dark:border-fuchsia-800";
+    case "CO": return "bg-purple-50 text-purple-800 border-purple-300 dark:bg-purple-900/40 dark:text-purple-200 dark:border-purple-800";
     case "LEAVE":
-    case "ABS": return "bg-red-50 text-red-800 border-red-300";
+    case "ABS": return "bg-red-50 text-red-800 border-red-300 dark:bg-red-900/40 dark:text-red-200 dark:border-red-800";
     case "SAT":
-    case "SUN": return "bg-slate-100 text-slate-700 border-slate-300";
-    case "GO": return "bg-lime-50 text-lime-800 border-lime-300";
+    case "SUN": return "bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-900/40 dark:text-slate-200 dark:border-slate-800";
+    case "GO": return "bg-lime-50 text-lime-800 border-lime-300 dark:bg-lime-900/40 dark:text-lime-200 dark:border-lime-800";
     case "CH":
-    case "NH": return "bg-cyan-50 text-cyan-800 border-cyan-300";
-    case "NA": return "bg-gray-100 text-gray-700 border-gray-300";
+    case "NH": return "bg-cyan-50 text-cyan-800 border-cyan-300 dark:bg-cyan-900/40 dark:text-cyan-200 dark:border-cyan-800";
+    case "NA": return "bg-gray-100 text-gray-700 border-gray-300 dark:bg-gray-900/40 dark:text-gray-200 dark:border-gray-800";
     case "A+M":
-    case "M+A": return "bg-amber-50 text-amber-800 border-amber-300";
+    case "M+A": return "bg-amber-50 text-amber-800 border-amber-300 dark:bg-amber-900/40 dark:text-amber-200 dark:border-amber-800";
     case "NO+N":
-    case "N+NO": return "bg-indigo-50 text-indigo-800 border-indigo-300";
+    case "N+NO": return "bg-indigo-50 text-indigo-800 border-indigo-300 dark:bg-indigo-900/40 dark:text-indigo-200 dark:border-indigo-800";
     case "SL":
-    case "TR": return "bg-rose-50 text-rose-800 border-rose-300";
+    case "TR": return "bg-rose-50 text-rose-800 border-rose-300 dark:bg-rose-900/40 dark:text-rose-200 dark:border-rose-800";
     case "SAT+NO":
     case "SAT+N":
     case "SUN+N":
     case "SUN+M":
     case "SUN+A":
-    case "SUN+NO": return "bg-slate-100 text-slate-600 border-slate-300";
+    case "SUN+NO": return "bg-slate-100 text-slate-600 border-slate-300 dark:bg-slate-900/40 dark:text-slate-200 dark:border-slate-800";
     case "CO+N":
     case "CO+A":
-    case "CO+M": return "bg-purple-50 text-purple-700 border-purple-300";
-    case "OFF": return "bg-slate-100 text-slate-700 border-slate-300";
-    case "LATE": return "bg-yellow-50 text-yellow-800 border-yellow-300";
-    case "P": return "bg-emerald-50 text-emerald-800 border-emerald-300";
-    default: return "bg-neutral-50 text-neutral-700 border-neutral-300";
+    case "CO+M": return "bg-purple-50 text-purple-700 border-purple-300 dark:bg-purple-900/40 dark:text-purple-200 dark:border-purple-800";
+    case "OFF": return "bg-slate-100 text-slate-700 border-slate-300 dark:bg-slate-900/40 dark:text-slate-200 dark:border-slate-800";
+    case "LATE": return "bg-yellow-50 text-yellow-800 border-yellow-300 dark:bg-yellow-900/40 dark:text-yellow-200 dark:border-yellow-800";
+    case "P": return "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-900/40 dark:text-emerald-200 dark:border-emerald-800";
+    default: return "bg-neutral-50 text-neutral-700 border-neutral-300 dark:bg-neutral-900/40 dark:text-neutral-200 dark:border-neutral-800";
   }
 };
-
-function AttendanceCell({ code, isWeekend }: { code: string; isWeekend: boolean }) {
-  return (
-    <div className={`w-28 flex-shrink-0 px-1 flex items-center justify-center border-r border-gray-200 ${isWeekend ? "bg-muted/20" : ""}`}>
-      {code ? (
-        <div className={`w-full h-8 text-[11px] font-semibold border-[1.5px] rounded-md px-1 flex items-center justify-center shadow-sm ${getAttendanceColor(code)}`}>
-          {code}
-        </div>
-      ) : (
-        <div className="w-full h-8 text-[11px] font-semibold border rounded-md px-1 flex items-center justify-center text-muted-foreground bg-background">
-          —
-        </div>
-      )}
-    </div>
-  );
-}
-
-function EditableAttendanceCell({
-  code,
-  isWeekend,
-  isSaving,
-  onCodeChange,
-}: {
-  code: string;
-  isWeekend: boolean;
-  isSaving: boolean;
-  onCodeChange: (nextCode: string) => void;
-}) {
-  return (
-    <div className={`w-28 flex-shrink-0 px-1 flex items-center justify-center border-r border-gray-200 ${isWeekend ? "bg-muted/20" : ""}`}>
-      <select
-        value={code}
-        disabled={isSaving}
-        onChange={(event) => onCodeChange(event.target.value)}
-        className={`w-full h-8 text-[11px] font-semibold border-[1.5px] rounded-md px-1 outline-none focus:ring-2 focus:ring-ring focus:border-input shadow-sm appearance-none cursor-pointer ${getAttendanceColor(code)} hover:opacity-90 transition-all text-center ${isSaving ? "opacity-60 cursor-wait" : ""}`}
-      >
-        <option value="" className="text-gray-900 bg-white">—</option>
-        {EDITABLE_ATTENDANCE_CODES.map((attendanceCode) => (
-          <option key={attendanceCode} value={attendanceCode} className="text-gray-900 bg-white">
-            {attendanceCode}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
-}
 
 export default function SupervisorAttendanceView() {
   const now = new Date();
   const isMobile = useIsMobile();
-  const mobileScale = 0.72;
-  const empIdWidth = isMobile ? 92 : 128;
-  const teamWidth = isMobile ? 40 : 64;
-  const nameWidth = isMobile ? 180 : 208;
-  const leftPanelWidth = empIdWidth + teamWidth + nameWidth;
   const [currentYear, setCurrentYear] = useState(now.getFullYear());
   const [currentMonth, setCurrentMonth] = useState(now.getMonth());
   const [searchQuery, setSearchQuery] = useState("");
@@ -183,13 +127,6 @@ export default function SupervisorAttendanceView() {
   const [isEditing, setIsEditing] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [savingCellKey, setSavingCellKey] = useState<string | null>(null);
-  const [gridScrollMetrics, setGridScrollMetrics] = useState<GridScrollMetrics>({
-    scrollLeft: 0,
-    scrollWidth: 1,
-    clientWidth: 1,
-    trackWidth: 0,
-  });
-
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const { users = [], isLoading: usersLoading } = useUsers();
@@ -197,20 +134,12 @@ export default function SupervisorAttendanceView() {
   const dates = useMemo(() => generateDates(currentYear, currentMonth), [currentYear, currentMonth]);
   const startDate = dates[0]?.key;
   const endDate = dates[dates.length - 1]?.key;
-  const gridWidth = dates.length * DATE_COL_PX;
-
-  const namesRef = useRef<HTMLDivElement>(null);
-  const dateHeaderRef = useRef<HTMLDivElement>(null);
-  const gridRef = useRef<HTMLDivElement>(null);
-  const horizontalTrackRef = useRef<HTMLDivElement>(null);
-  const horizontalSyncingRef = useRef(false);
-
   const { data: attendanceEntries = [], isLoading: attendanceLoading } = useQuery({
     queryKey: ["supervisor-attendance-view", startDate, endDate],
     queryFn: async () => {
       const { data, error } = await supabase
         .from("attendance")
-        .select("id, user_id, attendance_date, comments, status")
+        .select("id, user_id, attendance_date, comments, status, time_in, time_out")
         .gte("attendance_date", startDate)
         .lte("attendance_date", endDate)
         .order("attendance_date")
@@ -327,10 +256,10 @@ export default function SupervisorAttendanceView() {
         title: "Attendance reloaded",
         description: "Latest attendance records have been loaded from the database.",
       });
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: "Refresh failed",
-        description: error?.message || "Unable to refresh attendance records.",
+        description: error instanceof Error ? error.message : "Unable to refresh attendance records.",
         variant: "destructive",
       });
     } finally {
@@ -454,10 +383,10 @@ export default function SupervisorAttendanceView() {
         title: "PDF exported",
         description: "Attendance grid has been exported as PDF.",
       });
-    } catch (error: any) {
+    } catch (error) {
       toast({
         title: "PDF export failed",
-        description: error?.message || "Unable to export attendance as PDF.",
+        description: error instanceof Error ? error.message : "Unable to export attendance as PDF.",
         variant: "destructive",
       });
     } finally {
@@ -531,10 +460,10 @@ export default function SupervisorAttendanceView() {
         after: variables.nextCode ? { status: variables.nextCode } : undefined,
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       toast({
         title: "Attendance update failed",
-        description: error?.message || "Unable to update attendance.",
+        description: error instanceof Error ? error.message : "Unable to update attendance.",
         variant: "destructive",
       });
     },
@@ -560,66 +489,7 @@ export default function SupervisorAttendanceView() {
 
   const isLoading = usersLoading || attendanceLoading;
 
-  const updateGridScrollMetrics = useCallback(() => {
-    const grid = gridRef.current;
-    if (!grid) return;
-    setGridScrollMetrics({
-      scrollLeft: grid.scrollLeft,
-      scrollWidth: grid.scrollWidth,
-      clientWidth: grid.clientWidth,
-      trackWidth: horizontalTrackRef.current?.clientWidth || 0,
-    });
-  }, []);
-
-  const setGridHorizontalScroll = useCallback((nextScrollLeft: number) => {
-    const grid = gridRef.current;
-    if (!grid) return;
-    const maxScroll = Math.max(0, grid.scrollWidth - grid.clientWidth);
-    const clampedScrollLeft = Math.max(0, Math.min(nextScrollLeft, maxScroll));
-
-    horizontalSyncingRef.current = true;
-    grid.scrollLeft = clampedScrollLeft;
-    if (dateHeaderRef.current) {
-      dateHeaderRef.current.scrollLeft = clampedScrollLeft;
-    }
-
-    requestAnimationFrame(() => {
-      horizontalSyncingRef.current = false;
-      updateGridScrollMetrics();
-    });
-  }, [updateGridScrollMetrics]);
-
-  const onGridScroll = useCallback(() => {
-    if (namesRef.current && gridRef.current) {
-      namesRef.current.scrollTop = gridRef.current.scrollTop;
-    }
-
-    if (!horizontalSyncingRef.current && dateHeaderRef.current && gridRef.current) {
-      horizontalSyncingRef.current = true;
-      dateHeaderRef.current.scrollLeft = gridRef.current.scrollLeft;
-
-      requestAnimationFrame(() => {
-        horizontalSyncingRef.current = false;
-      });
-    }
-
-    updateGridScrollMetrics();
-  }, [updateGridScrollMetrics]);
-
-  const onDateHeaderScroll = useCallback(() => {
-    if (horizontalSyncingRef.current || !dateHeaderRef.current || !gridRef.current) {
-      return;
-    }
-
-    horizontalSyncingRef.current = true;
-    gridRef.current.scrollLeft = dateHeaderRef.current.scrollLeft;
-
-    requestAnimationFrame(() => {
-      horizontalSyncingRef.current = false;
-      updateGridScrollMetrics();
-    });
-  }, [updateGridScrollMetrics]);
-
+  const gridRef = useRef<HTMLDivElement>(null);
   const rowVirtualizer = useVirtualizer({
     count: filteredEmployees.length,
     getScrollElement: () => gridRef.current,
@@ -627,337 +497,167 @@ export default function SupervisorAttendanceView() {
     overscan: ROW_OVERSCAN,
   });
 
-  const virtualRows = rowVirtualizer.getVirtualItems();
-  const totalHeight = rowVirtualizer.getTotalSize();
-
   useEffect(() => {
     if (gridRef.current) gridRef.current.scrollTop = 0;
-    if (namesRef.current) namesRef.current.scrollTop = 0;
-    rowVirtualizer.scrollToIndex(0);
-  }, [currentMonth, currentYear, searchQuery, selectedTeams, sortBy, rowVirtualizer]);
+  }, [currentMonth, currentYear, searchQuery, selectedTeams, sortBy]);
 
-  useEffect(() => {
-    updateGridScrollMetrics();
-  }, [filteredEmployees.length, dates.length, isLoading, updateGridScrollMetrics]);
-
-  useEffect(() => {
-    const handleResize = () => updateGridScrollMetrics();
-    window.addEventListener("resize", handleResize);
-    return () => window.removeEventListener("resize", handleResize);
-  }, [updateGridScrollMetrics]);
-
-  const horizontalMaxScroll = Math.max(0, gridScrollMetrics.scrollWidth - gridScrollMetrics.clientWidth);
-  const rawThumbWidth = horizontalMaxScroll <= 0 || gridScrollMetrics.trackWidth <= 0
-    ? gridScrollMetrics.trackWidth
-    : (gridScrollMetrics.clientWidth / gridScrollMetrics.scrollWidth) * gridScrollMetrics.trackWidth;
-  const minThumbWidth = isMobile ? 56 : 92;
-  const thumbWidth = gridScrollMetrics.trackWidth > 0 ? Math.min(gridScrollMetrics.trackWidth, Math.max(minThumbWidth, rawThumbWidth)) : 0;
-  const thumbTravel = Math.max(0, gridScrollMetrics.trackWidth - thumbWidth);
-  const thumbLeft = horizontalMaxScroll > 0 && thumbTravel > 0 ? (gridScrollMetrics.scrollLeft / horizontalMaxScroll) * thumbTravel : 0;
-
-  const handleHorizontalTrackMouseDown = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget || horizontalMaxScroll <= 0) return;
-    const track = horizontalTrackRef.current;
-    if (!track) return;
-    const rect = track.getBoundingClientRect();
-    const clickX = event.clientX - rect.left;
-    const nextThumbLeft = Math.max(0, Math.min(clickX - thumbWidth / 2, thumbTravel));
-    const nextScrollLeft = thumbTravel > 0 ? (nextThumbLeft / thumbTravel) * horizontalMaxScroll : 0;
-    setGridHorizontalScroll(nextScrollLeft);
-  }, [horizontalMaxScroll, setGridHorizontalScroll, thumbTravel, thumbWidth]);
-
-  const handleHorizontalThumbMouseDown = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    event.stopPropagation();
-    if (horizontalMaxScroll <= 0 || thumbTravel <= 0) return;
-
-    const startX = event.clientX;
-    const startScrollLeft = gridRef.current?.scrollLeft || 0;
-
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      const deltaX = moveEvent.clientX - startX;
-      const deltaScroll = (deltaX / thumbTravel) * horizontalMaxScroll;
-      setGridHorizontalScroll(startScrollLeft + deltaScroll);
-    };
-
-    const handleMouseUp = () => {
-      window.removeEventListener("mousemove", handleMouseMove);
-      window.removeEventListener("mouseup", handleMouseUp);
-      document.body.style.userSelect = "";
-      document.body.style.cursor = "";
-    };
-
-    document.body.style.userSelect = "none";
-    document.body.style.cursor = "grabbing";
-    window.addEventListener("mousemove", handleMouseMove);
-    window.addEventListener("mouseup", handleMouseUp);
-  }, [horizontalMaxScroll, setGridHorizontalScroll, thumbTravel]);
+  const today = format(now, "yyyy-MM-dd");
+  const employeeWidth = isMobile ? 128 : 236;
+  const todayIndex = dates.findIndex(date => date.key === today);
+  const tableWidth = employeeWidth + dates.length * DATE_COL_PX;
 
   return (
     <DashboardLayout role="supervisor">
-      <div
-        className="flex flex-col -m-4 md:-m-6"
-        style={{
-          height: isMobile ? `calc((100vh - 64px) / ${mobileScale})` : "calc(100vh - 64px)",
-          zoom: isMobile ? mobileScale : undefined,
-        }}
-      >
-        <div className="bg-background border-b px-4 md:px-6 py-3 shadow-sm flex-shrink-0">
-          <div className="mb-3">
-            <h1 className="text-2xl font-bold text-foreground">View Attendance</h1>
-            <p className="text-sm text-muted-foreground">
-              Review employee-wise attendance duty codes by date and filter the grid by team code. Data is fetched live from the backend attendance table.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3 flex-wrap">
-            <div className="flex-1 min-w-[220px] max-w-sm relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                type="text"
-                placeholder="Search by name or employee ID..."
-                value={searchQuery}
-                onChange={(event) => setSearchQuery(event.target.value)}
-                className="pl-10 pr-8 h-9"
-              />
-              {searchQuery && (
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  className="absolute right-1 top-1/2 -translate-y-1/2 h-6 w-6 text-muted-foreground hover:text-foreground"
-                  onClick={() => setSearchQuery("")}
-                >
-                  <X className="h-3 w-3" />
-                </Button>
-              )}
+      <div className="min-w-0 space-y-4 text-sm text-gray-900 md:space-y-6 dark:text-gray-100">
+        <section className="space-y-4 rounded-xl border border-gray-200 bg-white p-4 shadow-sm md:p-5 dark:border-gray-700 dark:bg-gray-900">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h1 className="flex items-center gap-3 text-lg font-semibold md:text-xl">
+              <span className="flex size-9 items-center justify-center rounded-full bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400">
+                <CalendarCheck aria-hidden className="size-5" />
+              </span>
+              View Attendance
+            </h1>
+            <div className="flex w-full gap-2 sm:w-auto">
+              <Button variant="outline" size="icon" aria-label="Refresh attendance" onClick={handleRefresh} disabled={isRefreshing} className="shrink-0 rounded-lg">
+                <RefreshCcw className={isRefreshing ? "animate-spin" : ""} />
+              </Button>
+              <Button variant="outline" onClick={handleExportPdf} disabled={isLoading || isExporting || !filteredEmployees.length} className="flex-1 rounded-lg px-2 text-xs sm:px-4 sm:text-sm">
+                {isExporting ? <Loader2 className="animate-spin" /> : <FileDown />} Export PDF
+              </Button>
+              <Button aria-pressed={isEditing} onClick={() => setIsEditing(prev => !prev)}
+                className="flex-1 rounded-lg bg-blue-600 px-2 text-xs text-white hover:bg-blue-700 sm:px-4 sm:text-sm">
+                {updateAttendanceMutation.isPending ? <Loader2 className="animate-spin" /> : <Pencil />}
+                {isEditing ? "Done" : "Edit"}<span className="hidden sm:inline">{isEditing ? "editing" : "attendance"}</span>
+              </Button>
             </div>
-
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <label className="relative w-full md:min-w-48 md:flex-1">
+              <Search aria-hidden className="absolute left-3 top-3 size-4 text-gray-500" />
+              <Input type="search" aria-label="Search employees" placeholder="Find by name or ID" value={searchQuery}
+                onChange={event => setSearchQuery(event.target.value)} className="rounded-lg pl-9" />
+            </label>
             <Popover>
               <PopoverTrigger asChild>
-                <Button variant="outline" size="sm" className="gap-2">
-                  <Filter className="h-4 w-4" />
-                  Team Code Filter
-                  {selectedTeams.length < teamOptions.length && (
-                    <span className="ml-1 px-1.5 py-0.5 bg-primary text-primary-foreground text-xs rounded-full">
-                      {selectedTeams.length}
-                    </span>
-                  )}
+                <Button variant="outline" className="flex-1 rounded-lg px-2 text-xs sm:px-4 sm:text-sm md:flex-none">
+                  <Filter /> {selectedTeams.length === teamOptions.length ? "All teams" : `Teams (${selectedTeams.length})`}
                 </Button>
               </PopoverTrigger>
-              <PopoverContent className="w-56" align="start">
-                <div className="space-y-3">
-                  <div className="font-semibold text-sm">Filter by Team Code</div>
-                  <div className="flex items-center space-x-2 pb-2 border-b">
-                    <Checkbox id="av-all" checked={selectedTeams.length === teamOptions.length} onCheckedChange={toggleAllTeams} />
-                    <label htmlFor="av-all" className="text-sm font-medium cursor-pointer">Select All</label>
+              <PopoverContent className="max-h-80 w-52 overflow-auto" align="start">
+                <label className="flex min-h-10 cursor-pointer items-center gap-2 border-b text-sm font-medium">
+                  <Checkbox checked={selectedTeams.length === teamOptions.length} onCheckedChange={toggleAllTeams} /> Select all
+                </label>
+                {teamOptions.map(team => (
+                  <label key={team} className="flex min-h-10 cursor-pointer items-center gap-2 text-sm">
+                    <Checkbox checked={selectedTeams.includes(team)} onCheckedChange={() => toggleTeam(team)} /> Team {team}
+                  </label>
+                ))}
+              </PopoverContent>
+            </Popover>
+            <Select value={sortBy} onValueChange={(value: typeof sortBy) => setSortBy(value)}>
+              <SelectTrigger aria-label="Sort employees" className="w-auto flex-1 gap-2 rounded-lg text-xs sm:text-sm md:flex-none">
+                <ArrowUpDown aria-hidden className="size-4" /><SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="name">Name</SelectItem>
+                <SelectItem value="empId">Employee ID</SelectItem>
+                <SelectItem value="team">Team</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </section>
+
+        <section aria-label="Monthly attendance" className="min-w-0 overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm dark:border-gray-700 dark:bg-gray-900">
+          <div className="flex flex-wrap items-center justify-between gap-3 p-3 md:p-4">
+            <div className="flex w-full items-center justify-between gap-2 sm:w-auto">
+              <Button variant="outline" size="icon" aria-label="Previous month" onClick={() => navigateMonth("prev")}><ChevronLeft /></Button>
+              <h2 aria-live="polite" className="text-center text-sm font-semibold sm:min-w-36 sm:text-base">{monthLabel}</h2>
+              <Button variant="outline" size="icon" aria-label="Next month" onClick={() => navigateMonth("next")}><ChevronRight /></Button>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Pill tone="blue">{filteredEmployees.length} of {employeeRows.length} employees</Pill>
+              {todayIndex >= 0 && (
+                <button type="button" className="rounded-md px-2 py-1 text-xs font-medium text-blue-700 hover:bg-blue-50 dark:text-blue-300 dark:hover:bg-blue-950"
+                  onClick={() => gridRef.current?.scrollTo({ left: todayIndex * DATE_COL_PX })}>Today</button>
+              )}
+            </div>
+          </div>
+          {isEditing && (
+            <p className="bg-amber-50 px-4 py-3 text-xs text-amber-900 dark:bg-amber-900/30 dark:text-amber-200">
+              Edits save immediately. Selecting — removes the entry for that day.
+            </p>
+          )}
+          {isLoading ? (
+            <div className="space-y-3 p-4">{[0, 1, 2].map(i => <Skeleton key={i} className="h-11 w-full" />)}</div>
+          ) : !filteredEmployees.length ? (
+            <p className="p-8 text-center text-gray-500 dark:text-gray-400">No employees match the selected teams and search.</p>
+          ) : (
+            <div ref={gridRef} role="region" aria-label="Attendance by employee and date" tabIndex={0}
+              className="max-h-[max(310px,calc(100dvh-355px))] overflow-auto border-y border-gray-200 dark:border-gray-700">
+              <div role="table" aria-label={monthLabel} aria-rowcount={filteredEmployees.length + 1} style={{ width: tableWidth }}>
+                <div role="row" className="sticky top-0 z-20 flex h-12 border-b border-gray-200 bg-gray-50 dark:border-gray-700 dark:bg-gray-800">
+                  <div role="columnheader" style={{ width: employeeWidth }} className="sticky left-0 z-10 flex shrink-0 items-center border-r border-gray-200 bg-gray-50 px-3 text-xs font-semibold dark:border-gray-700 dark:bg-gray-800">
+                    Employee
                   </div>
-                  {teamOptions.map((team) => (
-                    <div key={team} className="flex items-center space-x-2">
-                      <Checkbox id={`av-t-${team}`} checked={selectedTeams.includes(team)} onCheckedChange={() => toggleTeam(team)} />
-                      <label htmlFor={`av-t-${team}`} className="text-sm font-medium cursor-pointer">Code {team}</label>
+                  {dates.map(date => (
+                    <div key={date.key} role="columnheader" style={{ width: DATE_COL_PX }}
+                      className={cn("flex shrink-0 flex-col items-center justify-center border-r border-gray-200 text-xs dark:border-gray-700",
+                        date.isWeekend && "bg-purple-100/70 text-purple-800 dark:bg-purple-900/40 dark:text-purple-200",
+                        date.key === today && "bg-blue-600 text-white dark:bg-blue-600 dark:text-white")}>
+                      <span className="font-semibold">{date.label}</span>
+                      <span className="text-[10px]">{date.dayOfWeek}</span>
                     </div>
                   ))}
                 </div>
-              </PopoverContent>
-            </Popover>
-
-            <div className="flex items-center gap-2">
-              <span className="text-sm text-muted-foreground">Sort by:</span>
-              <Select value={sortBy} onValueChange={(value: "name" | "empId" | "team") => setSortBy(value)}>
-                <SelectTrigger className="w-[130px] h-9">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="name">Name</SelectItem>
-                  <SelectItem value="empId">Employee ID</SelectItem>
-                  <SelectItem value="team">Team</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <Button variant="outline" size="sm" onClick={handleRefresh} disabled={isRefreshing} className="gap-2">
-              <RefreshCcw className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
-              Refresh
-            </Button>
-
-            <Button variant="outline" size="sm" onClick={handleExportPdf} disabled={isExporting || filteredEmployees.length === 0} className="gap-2">
-              {isExporting ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileDown className="h-4 w-4" />}
-              Export PDF
-            </Button>
-
-            <Button variant={isEditing ? "default" : "outline"} size="sm" onClick={() => setIsEditing((prev) => !prev)} className="gap-2">
-              {updateAttendanceMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
-              {isEditing ? "Done Editing" : "Edit Attendance"}
-            </Button>
-          </div>
-
-          {(searchQuery || selectedTeams.length < teamOptions.length) && (
-            <p className="text-xs text-muted-foreground mt-2">
-              Showing {filteredEmployees.length} of {employeeRows.length} employees
-            </p>
-          )}
-        </div>
-
-        <div className="bg-background border-b px-4 md:px-6 py-2 flex items-center justify-between flex-shrink-0">
-          <Button variant="outline" size="sm" onClick={() => navigateMonth("prev")} className="gap-1">
-            <ChevronLeft className="h-4 w-4" /> Previous Month
-          </Button>
-          <h2 className="text-base font-semibold">{monthLabel}</h2>
-          <Button variant="outline" size="sm" onClick={() => navigateMonth("next")} className="gap-1">
-            Next Month <ChevronRight className="h-4 w-4" />
-          </Button>
-        </div>
-
-        {isLoading ? (
-          <div className="flex-1 p-6 space-y-3 overflow-hidden">
-            {[...Array(10)].map((_, index) => <Skeleton key={index} className="h-11 w-full" />)}
-          </div>
-        ) : (
-          <div className="flex-1 flex flex-col overflow-hidden min-h-0">
-            <div className="flex-1 flex overflow-hidden min-h-0">
-              <div className="flex-shrink-0 flex flex-col border-r-2 border-gray-400 shadow-[3px_0_8px_rgba(0,0,0,0.08)] z-10 bg-background">
-                <div className={`flex ${ROW_H} border-b-2 border-gray-400 bg-muted/60 flex-shrink-0`}>
-                  <div style={{ width: empIdWidth }} className="px-2 flex items-center justify-center border-r border-gray-300 shrink-0">
-                    <span className="font-semibold text-xs truncate">{isMobile ? "Emp ID" : "Employee ID"}</span>
-                  </div>
-                  <div style={{ width: teamWidth }} className="px-1 flex items-center justify-center border-r border-gray-300 shrink-0">
-                    <span className="font-semibold text-xs">{isMobile ? "Tm" : "Team"}</span>
-                  </div>
-                  <div style={{ width: nameWidth }} className="px-2 flex items-center shrink-0">
-                    <span className="font-semibold text-xs truncate">{isMobile ? "Name" : "Employee Name"}</span>
-                  </div>
-                </div>
-
-                <div ref={namesRef} className="flex-1 overflow-hidden" style={{ overflowY: "hidden" }}>
-                  {filteredEmployees.length === 0 ? (
-                    <div className="flex items-center justify-center py-16 text-muted-foreground text-sm">
-                      No employees found
-                    </div>
-                  ) : (
-                    <div className="relative" style={{ height: totalHeight }}>
-                      {virtualRows.map((virtualRow) => {
-                        const employee = filteredEmployees[virtualRow.index];
-                        const rowIndex = virtualRow.index;
-                        return (
-                          <div
-                            key={employee.userId}
-                            className={`flex ${ROW_H} border-b border-gray-200 dark:border-slate-700 transition-colors ${rowIndex % 2 === 0 ? "bg-white dark:bg-slate-900/55" : "bg-slate-50/70 dark:bg-slate-800/55"} hover:bg-blue-50/60 dark:hover:bg-blue-900/25`}
-                            style={{
-                              position: "absolute",
-                              top: 0,
-                              left: 0,
-                              width: "100%",
-                              height: ROW_PX,
-                              transform: `translateY(${virtualRow.start}px)`,
-                            }}
-                          >
-                              <div style={{ width: empIdWidth }} className="px-2 flex items-center border-r border-gray-200 shrink-0">
-                              <span className="text-xs font-mono font-medium truncate">{employee.code}</span>
-                            </div>
-                              <div style={{ width: teamWidth }} className="px-1 flex items-center justify-center border-r border-gray-200 shrink-0">
-                                <span className={`inline-flex items-center justify-center rounded bg-gray-700 text-white text-[10px] font-semibold shadow-sm ${isMobile ? "h-6 w-6" : "h-7 w-7"}`}>
-                                {employee.team}
-                              </span>
-                            </div>
-                              <div style={{ width: nameWidth }} className="px-2 flex items-center shrink-0">
-                              <span className="text-xs font-semibold truncate">{employee.name}</span>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-                <div
-                  ref={dateHeaderRef}
-                  className="shrink-0 overflow-x-auto overflow-y-hidden min-w-0 bg-background [&::-webkit-scrollbar]:hidden"
-                  style={{ scrollbarWidth: "none" }}
-                  onScroll={onDateHeaderScroll}
-                >
-                  <div className={`flex ${ROW_H} border-b-2 border-gray-400 bg-background`} style={{ width: `${gridWidth}px` }}>
-                    {dates.map((date) => (
-                      <div key={date.key} className={`w-28 flex-shrink-0 px-2 flex flex-col items-center justify-center border-r border-gray-300 ${date.isWeekend ? "bg-muted" : ""}`}>
-                        <span className="font-semibold text-xs leading-tight">{date.label}</span>
-                        <span className={`text-[10px] leading-tight ${date.isWeekend ? "text-destructive font-medium" : "text-muted-foreground"}`}>
-                          {date.dayOfWeek}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div ref={gridRef} className="flex-1 overflow-x-auto overflow-y-auto custom-scrollbar schedule-grid-scrollbar min-w-0" onScroll={onGridScroll}>
-                  <div className="relative" style={{ height: totalHeight, width: `${gridWidth}px` }}>
-                    {virtualRows.map((virtualRow) => {
-                      const employee = filteredEmployees[virtualRow.index];
-                      const rowIndex = virtualRow.index;
-                      return (
-                        <div
-                          key={employee.userId}
-                          className={`flex ${ROW_H} border-b border-gray-200 dark:border-slate-700 transition-colors ${rowIndex % 2 === 0 ? "bg-white dark:bg-slate-900/55" : "bg-slate-50/70 dark:bg-slate-800/55"} hover:bg-blue-50/60 dark:hover:bg-blue-900/25`}
-                          style={{
-                            position: "absolute",
-                            top: 0,
-                            left: 0,
-                            width: `${gridWidth}px`,
-                            height: ROW_PX,
-                            transform: `translateY(${virtualRow.start}px)`,
-                          }}
-                        >
-                          {dates.map((date) => {
-                            const cellKey = `${employee.userId}|${date.key}`;
-                            const code = attendanceMap.get(cellKey) || "";
-
-                            if (isEditing) {
-                              return (
-                                <EditableAttendanceCell
-                                  key={date.key}
-                                  code={code}
-                                  isWeekend={date.isWeekend}
-                                  isSaving={savingCellKey === cellKey}
-                                  onCodeChange={(nextCode) => handleAttendanceChange(employee.userId, date.key, nextCode)}
-                                />
-                              );
-                            }
-
-                            return (
-                              <AttendanceCell
-                                key={date.key}
-                                code={code}
-                                isWeekend={date.isWeekend}
-                              />
-                            );
-                          })}
+                <div role="rowgroup" className="relative" style={{ height: rowVirtualizer.getTotalSize() }}>
+                  {rowVirtualizer.getVirtualItems().map(({ index, start }) => {
+                    const employee = filteredEmployees[index];
+                    return (
+                      <div key={employee.userId} role="row" aria-rowindex={index + 2}
+                        className="absolute inset-x-0 flex border-b border-gray-100 hover:bg-blue-50/50 dark:border-gray-800 dark:hover:bg-blue-900/20"
+                        style={{ top: start, height: ROW_PX }}>
+                        <div role="rowheader" style={{ width: employeeWidth }} title={`${employee.name} · ${employee.code} · Team ${employee.team}`}
+                          className="sticky left-0 z-10 flex shrink-0 flex-col justify-center border-r border-gray-200 bg-white px-2 text-xs md:px-3 dark:border-gray-700 dark:bg-gray-900">
+                          <span className="truncate font-semibold">{employee.name}</span>
+                          <span className="truncate text-[11px] text-gray-500 dark:text-gray-400">{employee.code} · Team {employee.team}</span>
                         </div>
-                      );
-                    })}
-                  </div>
+                        {dates.map(date => {
+                          const key = `${employee.userId}|${date.key}`;
+                          const code = attendanceMap.get(key) || "";
+                          const label = `${employee.name}, ${date.label}`;
+                          return (
+                            <div role="cell" key={date.key} style={{ width: DATE_COL_PX }}
+                              className={cn("flex shrink-0 items-center justify-center border-r border-gray-100 px-1 dark:border-gray-800",
+                                date.isWeekend && "bg-purple-50/60 dark:bg-purple-950/20",
+                                date.key === today && "bg-blue-50 dark:bg-blue-950/40")}>
+                              {isEditing ? (
+                                <select aria-label={label} value={code} disabled={savingCellKey === key}
+                                  onChange={event => handleAttendanceChange(employee.userId, date.key, event.target.value)}
+                                  className={cn("h-9 w-full cursor-pointer appearance-none rounded-md border text-center text-[11px] font-semibold disabled:opacity-60", getAttendanceColor(code))}>
+                                  <option value="">—</option>
+                                  {code && !EDITABLE_ATTENDANCE_CODES.includes(code) && <option value={code}>{code}</option>}
+                                  {EDITABLE_ATTENDANCE_CODES.map(value => <option key={value} value={value}>{value}</option>)}
+                                </select>
+                              ) : code ? (
+                                <span title={`${label} · ${code}`} className={cn("w-full truncate rounded-md py-1.5 text-center text-[11px] font-semibold", getAttendanceColor(code))}>{code}</span>
+                              ) : <span className="text-gray-300 dark:text-gray-600">—</span>}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
-
-            <div className="shrink-0 flex border-t border-slate-300 bg-slate-100/90">
-              <div style={{ width: leftPanelWidth }} className="shrink-0 border-r border-slate-300 bg-slate-200/70" />
-              <div className={`flex-1 ${isMobile ? "px-2 py-1" : "px-3 py-2"}`}>
-                <div
-                  ref={horizontalTrackRef}
-                  onMouseDown={handleHorizontalTrackMouseDown}
-                  className={`relative rounded-full bg-slate-300/90 shadow-inner ${isMobile ? "h-3" : "h-6"}`}
-                >
-                  <div
-                    className={`absolute rounded-full bg-slate-700 shadow-[0_5px_14px_rgba(15,23,42,0.24)] ${isMobile ? "top-0.5 h-2" : "top-0.5 h-5"} ${horizontalMaxScroll > 0 ? "cursor-grab" : "cursor-not-allowed opacity-50"}`}
-                    style={{ width: `${thumbWidth}px`, transform: `translateX(${thumbLeft}px)` }}
-                    onMouseDown={handleHorizontalThumbMouseDown}
-                  />
-                </div>
-              </div>
-            </div>
+          )}
+          <div className="flex flex-wrap gap-2 p-3">
+            <Pill tone="green">P · Present</Pill>
+            <Pill tone="red">ABS · Absent</Pill>
+            <Pill tone="amber">LATE · Late</Pill>
+            <Pill tone="slate">OFF · On leave</Pill>
           </div>
-        )}
+        </section>
       </div>
     </DashboardLayout>
   );

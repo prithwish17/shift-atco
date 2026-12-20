@@ -13,8 +13,10 @@ import { supabase } from "@/integrations/supabase/client";
 import { useLeaveRefresh, useLeaveApiUrl } from "@/hooks/useLeaveData";
 import { useElApiUrl, useSyncElData } from "@/hooks/useElData";
 import { useTeamCodeApiUrl, useSyncTeamCode } from "@/hooks/useTeamCodeSync";
-import { useEmployeeDataApiUrl, useHideMissingEmployeesBoard, useMissingEmployees, useMissingEmployeesHidden, useSyncEmployeeData } from "@/hooks/useEmployeeDataSync";
-import { useUsers } from "@/hooks/useUsers";
+import { useEmployeeDataApiUrl, useSyncEmployeeData } from "@/hooks/useEmployeeDataSync";
+import { ActivityOverview, MissingAccounts } from "./AccountOverview";
+import { loginLabel, useDashboardAccounts } from "@/hooks/useDashboardAccounts";
+import { useApproveUser } from "@/hooks/useUsers";
 import { scheduleKeys, SCHEDULE_QUERY_OPTIONS } from "@/lib/scheduleQueryConfig";
 import { invokeEdgeFunction } from "@/lib/invokeEdgeFunction";
 
@@ -45,11 +47,12 @@ function useAdminSyncSettings() {
       const { data, error } = await supabase
         .from("app_settings" as any)
         .select("key, value")
-        .in("key", [...ADMIN_SYNC_SETTING_KEYS]);
+        .in("key", [...ADMIN_SYNC_SETTING_KEYS])
+        .overrideTypes<Array<{ key: string; value: string | null }>, { merge: false }>();
 
       if (error) throw error;
 
-      return ((data || []) as Array<{ key: string; value: string | null }>).reduce<AdminSyncSettingsMap>((acc, row) => {
+      return (data || []).reduce<AdminSyncSettingsMap>((acc, row) => {
         if (ADMIN_SYNC_SETTING_KEYS.includes(row.key as AdminSyncSettingKey) && row.value) {
           acc[row.key as AdminSyncSettingKey] = row.value;
         }
@@ -74,7 +77,8 @@ function useAdminEdgeSync(functionName: string, queryKeys: string[][]) {
 }
 
 export default function AdminDashboard() {
-  const { users, isLoading, approveUser, isApproving } = useUsers();
+  const { data: users = [], isLoading, error: accountsError, dataUpdatedAt, refetch } = useDashboardAccounts();
+  const { mutate: approveUser, isPending: isApproving } = useApproveUser();
   const fetchSchedule = useFetchSchedule();
   const { data: leaveApiUrl } = useLeaveApiUrl(); // Removed `= ""` default as per instruction
   const { data: elApiUrl } = useElApiUrl();
@@ -88,9 +92,6 @@ export default function AdminDashboard() {
   const syncElpaData = useAdminEdgeSync("fetch-elpa-data", [["elpa-data"]]);
   const syncMedicalData = useAdminEdgeSync("fetch-medical-data", [["medical-sync-data"]]);
   const syncRatingData = useAdminEdgeSync("fetch-rating-data", [["rating-sync-data"]]);
-  const { data: missingEmployees = [] } = useMissingEmployees();
-  const { data: missingEmployeesHidden = false } = useMissingEmployeesHidden();
-  const hideMissingEmployeesBoard = useHideMissingEmployeesBoard();
   const [apiLogs, setApiLogs] = useState<LogEntry[]>([]);
   const [logsLoading, setLogsLoading] = useState(true);
   const [purging, setPurging] = useState(false);
@@ -104,7 +105,8 @@ export default function AdminDashboard() {
         .from("employee_schedules" as any)
         .select("updated_at", { count: "exact" })
         .order("updated_at", { ascending: false })
-        .limit(1);
+        .limit(1)
+        .overrideTypes<Array<{ updated_at: string }>, { merge: false }>();
 
       if (latestError) throw latestError;
 
@@ -554,32 +556,42 @@ export default function AdminDashboard() {
           <p className="text-sm text-muted-foreground sm:text-base">Welcome back, Administrator</p>
         </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
-          <StatCard
-            title="Total Users"
-            value={totalUsers}
-            icon={Users}
-            description="Active users in system"
-          />
-          <StatCard
-            title="Active Shifts"
-            value="6"
-            icon={Activity}
-            description="General + A-E"
-          />
-          <StatCard
-            title="Pending Approvals"
-            value={pendingApprovals.length}
-            icon={AlertCircle}
-            description="Registration requests"
-          />
-          <StatCard
-            title="System Status"
-            value="Operational"
-            icon={CheckCircle}
-            description="All systems running"
-          />
-        </div>
+        {accountsError ? (
+          <Card className="space-y-2 p-4" role="alert">
+            <p>Unable to load accounts, sign-ins and login controls.</p>
+            <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
+          </Card>
+        ) : <>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-4 xl:grid-cols-4">
+            <StatCard
+              title="Total Users"
+              value={totalUsers}
+              icon={Users}
+              description="Employee profiles"
+            />
+            <StatCard
+              title="Active Shifts"
+              value="6"
+              icon={Activity}
+              description="General + A-E"
+            />
+            <StatCard
+              title="Pending Approvals"
+              value={pendingApprovals.length}
+              icon={AlertCircle}
+              description="Registration requests"
+            />
+            <StatCard
+              title="Disabled Logins"
+              value={users.filter(u => u.login === "disabled").length}
+              icon={Shield}
+              description="Disabled from Missing from API"
+            />
+          </div>
+
+          <MissingAccounts users={users} />
+          <ActivityOverview users={users} logs={apiLogs} updatedAt={dataUpdatedAt} />
+        </>}
 
         {/* ── Fetch Schedule + API Log ── */}
         <div className="grid min-w-0 gap-3 sm:gap-4 lg:grid-cols-2">
@@ -1037,47 +1049,6 @@ export default function AdminDashboard() {
             </CardContent>
           </Card>
 
-          {/* Missing Employees */}
-          {missingEmployees.length > 0 && !missingEmployeesHidden && (
-            <Card className="min-w-0">
-              <CardHeader className="space-y-1.5 p-4 sm:p-6">
-                <CardTitle className="flex flex-col gap-3 text-base sm:flex-row sm:items-center sm:justify-between sm:text-lg">
-                  <span className="flex min-w-0 items-center gap-2">
-                    <AlertCircle className="h-5 w-5 shrink-0 text-amber-600" />
-                    Missing from API
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <Badge variant="secondary">{missingEmployees.length}</Badge>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 px-3 text-xs"
-                      onClick={() => hideMissingEmployeesBoard.mutate()}
-                      disabled={hideMissingEmployeesBoard.isPending}
-                    >
-                      OK
-                    </Button>
-                  </div>
-                </CardTitle>
-                <CardDescription className="text-xs sm:text-sm">
-                  Employees in the database but not found in the latest employee data sync
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="px-4 pb-4 sm:px-6 sm:pb-6">
-                <div className="max-h-48 overflow-y-auto space-y-2">
-                  {missingEmployees.map((emp) => (
-                    <div key={emp.employee_id} className="min-w-0 border-b pb-2 text-sm last:border-0">
-                      <div>
-                        <p className="break-words font-medium">{emp.full_name}</p>
-                        <p className="break-words text-xs text-muted-foreground">{emp.employee_id}{emp.designation ? ` · ${emp.designation}` : ""}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
           {/* API Call Log */}
           <Card className="min-w-0 lg:col-span-2">
             <CardHeader className="space-y-1.5 p-4 sm:p-6">
@@ -1282,7 +1253,7 @@ export default function AdminDashboard() {
                 ))}
                 {pendingApprovals.length === 0 && (
                   <p className="text-sm text-muted-foreground text-center py-4">
-                    No pending approvals
+                    {accountsError ? "Accounts unavailable" : "No pending approvals"}
                   </p>
                 )}
               </div>
@@ -1308,14 +1279,14 @@ export default function AdminDashboard() {
                         </p>
                       </div>
                       <Badge variant={user.approved ? "default" : "secondary"} className="shrink-0">
-                        {user.approved ? "Active" : "Pending"}
+                        {loginLabel(user)}
                       </Badge>
                     </div>
                   </div>
                 ))}
                 {recentUsers.length === 0 && (
                   <p className="text-sm text-muted-foreground text-center py-4">
-                    No users registered yet
+                    {accountsError ? "Accounts unavailable" : "No users registered yet"}
                   </p>
                 )}
               </div>

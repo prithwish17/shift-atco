@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { findAvailability } from "@/lib/availabilityEngine";
 import type { SummaryScheduleMember } from "@/lib/supervisorAvailability";
 
-import { ANCHOR, cohort, day } from "@/lib/compliance/__tests__/fixtures";
+import { ANCHOR, cohort, day, scheduleOf } from "@/lib/compliance/__tests__/fixtures";
 
 /**
  * ANCHOR+5 — team C on M, team B on A, team A on N.
@@ -183,4 +183,55 @@ describe("the two-day window a night-break needs", () => {
     expect(option?.rationale).toBe(`Relieves M on ${DATE} and M on ${NEXT}`);
     expect(option?.rung).toBe(2);
   });
+});
+
+describe("four-day cycle", () => {
+  const cycle = (count: number, codes = "M A N NO CO M A N NO CO") => [
+    ...cohort({ count: count - 1, prefix: "F", team: "B", rating: "RSR" }, day(DATE, -1), 10),
+    ...scheduleOf({ id: "CYCLE" }, day(DATE, -1), codes),
+  ];
+
+  it("changes only the four affected dates and accounts for both donor shifts", () => {
+    const result = find(cycle(17), "N");
+    const option = result.options.find((o) => o.employeeId === "CYCLE")!;
+    expect(option.strategy).toBe("SHORT_CYCLE");
+    expect(option.mutations.map(({ date, from, to }) => [date, from, to])).toEqual([
+      [DATE, "A", "N"], [NEXT, "N", "NO"], [day(DATE, 2), "NO", "CO"], [day(DATE, 3), "CO", "A"],
+    ]);
+    expect(option.impact.releases.map((cell) => cell.after)).toEqual([16, 16]);
+    expect(option.coverageDelta.get(day(DATE, 3) + "::A::G1")).toBe(1);
+    expect(result.options.filter((o) => o.employeeId === "CYCLE")).toHaveLength(1);
+  });
+
+  it("blocks the conversion at the following Night minimum even with a spare Afternoon", () => {
+    const result = find(cycle(16), "N");
+    expect(result.options).toHaveLength(0);
+    expect(result.blocked[0].impact.breaches).toMatchObject([{ date: NEXT, shift: "N", after: 15 }]);
+  });
+
+  it.each(["M A N SL CO", "M A N NO CO+M", "M A N NO", "M A N NO EL"])(
+    "preserves exceptional or missing duties in %s", (codes) => {
+      const result = find(cycle(17, codes), "N");
+      expect([...result.options, ...result.blocked].some((o) => o.employeeId === "CYCLE")).toBe(false);
+    },
+  );
+});
+
+describe("manual night split", () => {
+  it.each(["M", "A"] as const)("allows either second day after %s and preserves Clear off", (shift) => {
+    const members = roster({ morning: 0, afternoon: 0, night: 17, days: 5 });
+    for (const secondDuty of ["M", "A"] as const) {
+      const result = findAvailability({ members, date: DATE, shift, secondDuty, rating: 1 });
+      expect(result.options[0].mutations.map((m) => [m.from, m.to])).toEqual([["N", shift], ["NO", secondDuty]]);
+    }
+  });
+
+  it("never consumes a clear-off as the second duty", () => {
+    const result = find(scheduleOf({ id: "E" }, DATE, "N CO"), "M");
+    expect(result.meta.generated).toBe(0);
+  });
+});
+
+it("does not treat an unpublished duty as a rest-day volunteer", () => {
+  expect(find(scheduleOf({ id: "E" }, NEXT, "N NO CO"), "N").meta.generated).toBe(0);
 });

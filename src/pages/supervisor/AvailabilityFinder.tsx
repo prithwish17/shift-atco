@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { addDays, eachDayOfInterval, format, isToday, isTomorrow, parseISO, subDays } from "date-fns";
 import {
   AlertTriangle,
@@ -49,7 +49,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { applyDutyPlan } from "@/data-access/schedule.repository";
 import { RATING_GROUPS, type GroupNum } from "@/lib/supervisorAvailability";
-import type { CoverOption } from "@/lib/compliance/ladder";
+import type { CoverOption, SecondDuty } from "@/lib/compliance/ladder";
 import { validateBasket } from "@/lib/compliance/basket";
 import { describeImpact } from "@/lib/compliance/manpower";
 import { originLabel } from "@/lib/compliance/rosterState";
@@ -72,10 +72,10 @@ const SHIFT_ORDER: Record<ShiftCode, number> = { M: 0, A: 1, N: 2 };
 
 /**
  * Rules reach up to 29 days either side of a change (the trailing 30-day cap), and a
- * night-break writes to the following day too. Anything narrower silently disables the
+ * four-day cycle changes dates through D+3. Anything narrower silently disables the
  * cumulative gates, because absent dates count as zero hours.
  */
-const VALIDATION_RADIUS_DAYS = 31;
+const VALIDATION_RADIUS_DAYS = 32;
 
 /**
  * Gap rows shown before the "Manpower gaps" card is expanded. A 14-day scan can run
@@ -218,11 +218,10 @@ function OptionRow({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          <DutyTransition option={option} />
-          <MutationTrail option={option} />
+          {option.mutations.length > 1 ? <MutationTrail option={option} /> : <DutyTransition option={option} />}
         </div>
 
-        {option.rationale && <p className="text-sm text-muted-foreground">{option.rationale}</p>}
+        {option.rationale !== option.strategyLabel && <p className="text-sm text-muted-foreground">{option.rationale}</p>}
 
         <WarningList entries={option.warnings} />
 
@@ -322,10 +321,15 @@ function BreachRow({
 }
 
 export default function AvailabilityFinder() {
+  const searchCard = useRef<HTMLDivElement>(null);
   const [date, setDate] = useState<Date>(new Date());
   const [shift, setShift] = useState<ShiftCode>("N");
   const [rating, setRating] = useState<RatingFilter>("ALL");
-  const [query, setQuery] = useState<{ date: string; shift: ShiftCode; rating: RatingFilter } | null>(null);
+  const [secondDuty, setSecondDuty] = useState<SecondDuty>("AUTO");
+  const [query, setQuery] = useState<{ date: string; shift: ShiftCode; rating: RatingFilter; secondDuty: SecondDuty } | null>(null);
+  const [expandedGroups, setExpandedGroups] = useState<number[]>([]);
+  const [showBlocked, setShowBlocked] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [breachesExpanded, setBreachesExpanded] = useState(false);
 
@@ -338,7 +342,7 @@ export default function AvailabilityFinder() {
     ? format(addDays(parseISO(query.date), VALIDATION_RADIUS_DAYS), "yyyy-MM-dd")
     : undefined;
 
-  const { data: members, isLoading, isError, error } = useSupervisorScheduleMembers(windowStart, windowEnd);
+  const { data: members, isLoading, isError, error } = useSupervisorScheduleMembers(windowStart, windowEnd, true);
   const { data: history } = useEmployeeHistory(query?.date);
 
   const overridesToken = useApplyRuleOverrides();
@@ -354,9 +358,10 @@ export default function AvailabilityFinder() {
     const today = new Date();
     return { start: format(today, "yyyy-MM-dd"), end: format(addDays(today, 14), "yyyy-MM-dd") };
   }, []);
-  const { data: breachMembers, isLoading: breachLoading } = useSupervisorScheduleMembers(
+  const { data: breachMembers, isLoading: breachLoading, isError: breachError, refetch: retryScan } = useSupervisorScheduleMembers(
     breachWindow.start,
     breachWindow.end,
+    true,
   );
   const breaches = useMemo(() => {
     if (!breachMembers) return [];
@@ -404,17 +409,18 @@ export default function AvailabilityFinder() {
   }, [breaches, breachesByDate]);
 
   const result = useMemo(() => {
-    if (!query || !members) return null;
+    if (!query || !members || isError) return null;
     return findAvailability({
       members,
       date: query.date,
       shift: query.shift,
       rating: query.rating,
+      secondDuty: query.secondDuty,
       history,
       pending: basket.mutations,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, members, history, basket.mutations, overridesToken, registryToken]);
+  }, [query, members, isError, history, basket.mutations, overridesToken, registryToken]);
 
   // Re-checked against the live roster on every render of the basket, not captured
   // when the picks were made: the whole point is to notice the roster moving.
@@ -426,7 +432,10 @@ export default function AvailabilityFinder() {
   const stagedIds = useMemo(() => new Set(basket.picks.map((p) => p.id)), [basket.picks]);
 
   const runSearch = () => {
-    setQuery({ date: format(date, "yyyy-MM-dd"), shift, rating });
+    setExpandedGroups([]);
+    setShowBlocked(false);
+    setBreachesExpanded(false);
+    setQuery({ date: format(date, "yyyy-MM-dd"), shift, rating, secondDuty });
   };
 
   const stageOption = (option: CoverOption) => {
@@ -444,10 +453,15 @@ export default function AvailabilityFinder() {
     const nextRating: RatingFilter = breach.key.startsWith("G")
       ? (Number(breach.key.slice(1)) as GroupNum)
       : "ALL";
+    searchCard.current?.scrollIntoView({ block: "start" });
     setDate(parseISO(breach.date));
     setShift(breach.shift);
     setRating(nextRating);
-    setQuery({ date: breach.date, shift: breach.shift, rating: nextRating });
+    setExpandedGroups([]);
+    setShowBlocked(false);
+    setBreachesExpanded(false);
+    setSecondDuty("AUTO");
+    setQuery({ date: breach.date, shift: breach.shift, rating: nextRating, secondDuty: "AUTO" });
   };
 
   const applyOption = async (option: CoverOption) => {
@@ -518,12 +532,312 @@ export default function AvailabilityFinder() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Availability Finder</h1>
           <p className="text-muted-foreground">
-            Pick a date, shift and rating to see who can cover it — ordered by the operational
-            ladder, checked against the DGCA duty limits and the daily manpower minimums.
+            Find cover and check how each change affects rest time and staffing across shifts.
           </p>
         </div>
 
-        {breachLoading ? (
+        <Card ref={searchCard} className="scroll-mt-20">
+          <CardHeader>
+            <CardTitle className="text-lg">Find cover</CardTitle>
+            <CardDescription>
+              {shift === "N"
+                ? "Replace Afternoon with Night for a four-day cycle. Morning → Night → Night off → Clear off. Work Afternoon next, then resume the original roster."
+                : "Split a Night and its Night off into two day duties. The first covers your selected shift. Clear off stays in place."}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className={cn("grid gap-4 sm:grid-cols-2", shift === "N" ? "lg:grid-cols-4" : "xl:grid-cols-5")}>
+              <div className="space-y-2">
+                <Label htmlFor="cover-date">Date</Label>
+                <Popover open={calendarOpen} onOpenChange={setCalendarOpen}>
+                  <PopoverTrigger asChild>
+                    <Button id="cover-date"
+                      variant="outline"
+                      className={cn("w-full justify-start text-left font-normal", !date && "text-muted-foreground")}
+                    >
+                      <CalendarIcon className="mr-2 h-4 w-4" />
+                      {format(date, "d MMM yyyy (EEE)")}
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto p-0" align="start">
+                    <Calendar mode="single" defaultMonth={date} selected={date} onSelect={(d) => { if (d) { setDate(d); setCalendarOpen(false); } }} initialFocus />
+                  </PopoverContent>
+                </Popover>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="cover-shift">Shift</Label>
+                <Select value={shift} onValueChange={(v) => setShift(v as ShiftCode)}>
+                  <SelectTrigger id="cover-shift">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {SHIFT_OPTIONS.map((s) => (
+                      <SelectItem key={s} value={s}>
+                        {shiftLabel(s)} ({s})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor="cover-rating">Rating</Label>
+                <Select value={String(rating)} onValueChange={(v) => setRating(v === "ALL" ? "ALL" : (Number(v) as GroupNum))}>
+                  <SelectTrigger id="cover-rating">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="ALL">All ratings</SelectItem>
+                    {RATING_GROUP_NUMS.map((g) => (
+                      <SelectItem key={g} value={String(g)}>
+                        {RATING_GROUPS[g].label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {shift !== "N" && (
+                <div className="space-y-2">
+                  <Label htmlFor="second-duty">Day 2 of night split</Label>
+                  <Select value={secondDuty} onValueChange={(v) => setSecondDuty(v as SecondDuty)}>
+                    <SelectTrigger id="second-duty"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="AUTO">Auto · prioritise gaps</SelectItem>
+                      <SelectItem value="M">Morning (M)</SelectItem>
+                      <SelectItem value="A">Afternoon (A)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              <div className="flex items-end">
+                <Button className="w-full" onClick={runSearch}>
+                  <Search className="mr-2 h-4 w-4" />
+                  Find available
+                </Button>
+              </div>
+            </div>
+          </CardContent>
+        </Card>
+
+        {/*
+          Above the results, not below them: the staged picks are the premise every
+          suggestion underneath is now being judged against, so they have to be read
+          first.
+        */}
+        <CoverBasket
+          picks={basket.picks}
+          validation={basketValidation}
+          committing={basket.committing}
+          onRemove={basket.remove}
+          onClear={basket.clear}
+          onCommit={commitBasket}
+        />
+
+        {query && isLoading && (
+          <Card>
+            <CardContent className="space-y-3 py-6">
+              <Skeleton className="h-6 w-1/3" />
+              <Skeleton className="h-16 w-full" />
+              <Skeleton className="h-16 w-full" />
+            </CardContent>
+          </Card>
+        )}
+
+        {query && isError && (
+          <Alert variant="destructive">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertTitle>Could not load roster data</AlertTitle>
+            <AlertDescription>{error instanceof Error ? error.message : "Unknown error"}</AlertDescription>
+          </Alert>
+        )}
+
+        {result && (
+          <>
+            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+              <Badge variant="secondary">{format(parseISO(result.date), "d MMM yyyy (EEE)")}</Badge>
+              <Badge variant="secondary">{shiftLabel(result.shift)} shift</Badge>
+              <Badge variant="secondary">{result.ratingLabel}</Badge>
+              {result.shift !== "N" && query && (
+                <Badge variant="outline">Split day 2 · {query.secondDuty === "AUTO" ? "Auto" : shiftLabel(query.secondDuty)}</Badge>
+              )}
+              <span className="inline-flex items-center gap-1">
+                <Users className="h-3.5 w-3.5" />
+                {result.meta.poolSize} with this rating
+              </span>
+            </div>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">
+                  Manpower on {format(parseISO(result.date), "d MMM yyyy (EEE)")}
+                </CardTitle>
+                <CardDescription>
+                  Compare staffing with the minimum for each rating group. Staged changes appear in the projection.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <DayManpowerPanel
+                  day={result.dayManpower}
+                  projected={result.projectedManpower}
+                  focusShift={result.shift}
+                />
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2 text-lg">
+                  <ShieldCheck className="h-5 w-5 text-emerald-600" />
+                  Ways to cover this shift ({result.options.length})
+                </CardTitle>
+                <CardDescription>
+                  Recommended options appear first. Stage changes to review them together before applying.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-5">
+                {result.options.length === 0 && (
+                  <Alert>
+                    <Info className="h-4 w-4" />
+                    <AlertTitle>No rule-safe way to cover this</AlertTitle>
+                    <AlertDescription>
+                      {result.blocked.length
+                        ? "Open the blocked list below to see which duty limits or staffing minimums apply."
+                        : "No other eligible staff were found. Check the published roster or try a different rating."}
+                    </AlertDescription>
+                  </Alert>
+                )}
+
+                {result.rungs.map((group) => (
+                  <div key={group.rung} className="space-y-2">
+                    <div className="flex items-baseline gap-2">
+                      <Badge variant="default">Option {group.rung}</Badge>
+                      <span className="text-sm font-semibold">{group.label}</span>
+                      <span className="text-xs text-muted-foreground">
+                        {group.options.length} {group.options.length === 1 ? "person" : "people"}
+                      </span>
+                    </div>
+                    <div className="space-y-2">
+                      {(expandedGroups.includes(group.rung) ? group.options : group.options.slice(0, 4)).map((option) => (
+                        <OptionRow
+                          key={option.id}
+                          option={option}
+                          onStage={stageOption}
+                          onApply={basket.picks.length === 0 ? applyOption : null}
+                          applying={applyingId === option.id}
+                          staged={stagedIds.has(option.id)}
+                        />
+                      ))}
+                      {group.options.length > 4 && (
+                        <Button variant="outline" size="sm" aria-expanded={expandedGroups.includes(group.rung)}
+                          onClick={() => setExpandedGroups((groups) => groups.includes(group.rung)
+                            ? groups.filter((rung) => rung !== group.rung)
+                            : [...groups, group.rung])}>
+                          {expandedGroups.includes(group.rung) ? "Show fewer" : `Show all ${group.options.length} people`}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </CardContent>
+            </Card>
+
+            {result.alreadyCovering.length > 0 && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">On this shift ({result.alreadyCovering.length})</CardTitle>
+                  <CardDescription>
+                    Rostered here already, plus anyone a staged pick would put here — those
+                    are marked, because nothing is written until the basket is applied.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="flex flex-wrap gap-2">
+                    {result.alreadyCovering.map((m) => (
+                      <Badge
+                        key={m.employeeId}
+                        variant={m.staged ? "default" : "secondary"}
+                        className={m.staged ? "gap-1" : undefined}
+                      >
+                        {m.name}
+                        {m.team ? ` · ${m.team}` : ""}
+                        {m.staged && <span className="opacity-80">· staged</span>}
+                      </Badge>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+
+            {result.blocked.length > 0 && (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="text-base">
+                    <button className="flex items-center gap-2" aria-expanded={showBlocked} onClick={() => setShowBlocked(!showBlocked)}>
+                    <ChevronDown className={cn("h-4 w-4", showBlocked && "rotate-180")} />
+                    <AlertTriangle className="h-4 w-4 text-rose-600" />
+                    Rule-blocked ({result.blocked.length})
+                    </button>
+                  </CardTitle>
+                  <CardDescription>
+                    Options that would break a duty limit or a manpower minimum, with the rule
+                    each one fails.
+                  </CardDescription>
+                </CardHeader>
+                {showBlocked && <CardContent className="space-y-2">
+                  {result.blocked.map((b) => (
+                    <div key={b.id} className="rounded-lg border border-dashed p-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-medium">{b.name}</span>
+                        {b.rating && <Badge variant="outline">{b.rating}</Badge>}
+                        {b.team && <Badge variant="outline">Team {b.team}</Badge>}
+                        <Badge variant="secondary">{b.strategyLabel}</Badge>
+                        {b.createsOpe && (
+                          <Badge className="border-violet-500/40 bg-violet-500/15 text-violet-700 hover:bg-violet-500/15 dark:text-violet-300">
+                            Extra duty (OPE)
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        {b.mutations.length > 1 ? <MutationTrail option={b} /> : <DutyTransition option={b} />}
+                      </div>
+                      <ul className="mt-1.5 space-y-0.5 text-sm text-rose-700 dark:text-rose-400">
+                        {b.blockingFailures.map((f, i) => (
+                          <li key={i} className="flex items-start gap-1.5">
+                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              <span className="font-medium">{f.title}</span> — {f.reason}
+                              {f.regulatoryRef && (
+                                <span className="text-muted-foreground"> ({f.regulatoryRef})</span>
+                              )}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      {b.impact.releases.length > 0 && (
+                        <div className="mt-1.5 space-y-1 rounded-md border bg-muted/20 p-2">
+                          <span className="text-xs font-medium text-muted-foreground">
+                            Manpower effect
+                          </span>
+                          <PlanImpactTable impact={b.impact} />
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </CardContent>}
+              </Card>
+            )}
+          </>
+        )}
+        {breachError ? (
+          <Alert variant="destructive">
+            <AlertTitle>Could not check staffing gaps</AlertTitle>
+            <AlertDescription>
+              You can still search for cover. <Button variant="link" onClick={() => retryScan()}>Retry scan</Button>
+            </AlertDescription>
+          </Alert>
+        ) : breachLoading ? (
           <Card>
             <CardContent className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -535,7 +849,7 @@ export default function AvailabilityFinder() {
             <CheckCircle2 className="h-4 w-4 text-emerald-600" />
             <AlertTitle>No manpower breaches</AlertTitle>
             <AlertDescription>
-              Every rating group meets its minimum across {format(parseISO(breachWindow.start), "d MMM")} – {format(parseISO(breachWindow.end), "d MMM yyyy")}.
+              No gaps found on published shifts across {format(parseISO(breachWindow.start), "d MMM")} – {format(parseISO(breachWindow.end), "d MMM yyyy")}.
             </AlertDescription>
           </Alert>
         ) : (
@@ -639,276 +953,6 @@ export default function AvailabilityFinder() {
               </Collapsible>
             </CardContent>
           </Card>
-        )}
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Search</CardTitle>
-            <CardDescription>All checks run on your live roster data. No external service.</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="space-y-2">
-                <Label>Date</Label>
-                <Popover>
-                  <PopoverTrigger asChild>
-                    <Button
-                      variant="outline"
-                      className={cn("w-full justify-start text-left font-normal", !date && "text-muted-foreground")}
-                    >
-                      <CalendarIcon className="mr-2 h-4 w-4" />
-                      {format(date, "d MMM yyyy (EEE)")}
-                    </Button>
-                  </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0" align="start">
-                    <Calendar mode="single" selected={date} onSelect={(d) => d && setDate(d)} initialFocus />
-                  </PopoverContent>
-                </Popover>
-              </div>
-
-              <div className="space-y-2">
-                <Label>Shift</Label>
-                <Select value={shift} onValueChange={(v) => setShift(v as ShiftCode)}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {SHIFT_OPTIONS.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {shiftLabel(s)} ({s})
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-2">
-                <Label>Rating</Label>
-                <Select value={String(rating)} onValueChange={(v) => setRating(v === "ALL" ? "ALL" : (Number(v) as GroupNum))}>
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="ALL">All ratings</SelectItem>
-                    {RATING_GROUP_NUMS.map((g) => (
-                      <SelectItem key={g} value={String(g)}>
-                        {RATING_GROUPS[g].label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="flex items-end">
-                <Button className="w-full" onClick={runSearch}>
-                  <Search className="mr-2 h-4 w-4" />
-                  Find available
-                </Button>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-
-        {/*
-          Above the results, not below them: the staged picks are the premise every
-          suggestion underneath is now being judged against, so they have to be read
-          first.
-        */}
-        <CoverBasket
-          picks={basket.picks}
-          validation={basketValidation}
-          committing={basket.committing}
-          onRemove={basket.remove}
-          onClear={basket.clear}
-          onCommit={commitBasket}
-        />
-
-        {query && isLoading && (
-          <Card>
-            <CardContent className="space-y-3 py-6">
-              <Skeleton className="h-6 w-1/3" />
-              <Skeleton className="h-16 w-full" />
-              <Skeleton className="h-16 w-full" />
-            </CardContent>
-          </Card>
-        )}
-
-        {query && isError && (
-          <Alert variant="destructive">
-            <AlertTriangle className="h-4 w-4" />
-            <AlertTitle>Could not load roster data</AlertTitle>
-            <AlertDescription>{error instanceof Error ? error.message : "Unknown error"}</AlertDescription>
-          </Alert>
-        )}
-
-        {result && (
-          <>
-            <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
-              <Badge variant="secondary">{format(parseISO(result.date), "d MMM yyyy (EEE)")}</Badge>
-              <Badge variant="secondary">{shiftLabel(result.shift)} shift</Badge>
-              <Badge variant="secondary">{result.ratingLabel}</Badge>
-              <span className="inline-flex items-center gap-1">
-                <Users className="h-3.5 w-3.5" />
-                {result.meta.poolSize} with this rating
-              </span>
-            </div>
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="text-base">
-                  Manpower on {format(parseISO(result.date), "d MMM yyyy (EEE)")}
-                </CardTitle>
-                <CardDescription>
-                  Every shift of the day, not just the one being filled — each rating group's
-                  head-count against its own minimum. Any plan that covers the{" "}
-                  {shiftLabel(result.shift)} takes the body off one of the other columns, and
-                  that column has to survive it.
-                </CardDescription>
-              </CardHeader>
-              <CardContent>
-                <DayManpowerPanel
-                  day={result.dayManpower}
-                  projected={result.projectedManpower}
-                  focusShift={result.shift}
-                />
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-lg">
-                  <ShieldCheck className="h-5 w-5 text-emerald-600" />
-                  Ways to cover this shift ({result.options.length})
-                </CardTitle>
-                <CardDescription>
-                  Grouped by the operational ladder — try the top group first. Within a group,
-                  whoever has been asked least often this year comes first; where that ties,
-                  the plan that leaves more spare in the shift it draws from. Every option
-                  here has already been checked against its source shift's own minimums.
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-5">
-                {result.options.length === 0 && (
-                  <Alert>
-                    <Info className="h-4 w-4" />
-                    <AlertTitle>No rule-safe way to cover this</AlertTitle>
-                    <AlertDescription>
-                      Every option breaks a duty limit or would leave another shift below its
-                      minimum. See the blocked list below for the specific rule in each case.
-                    </AlertDescription>
-                  </Alert>
-                )}
-
-                {result.rungs.map((group) => (
-                  <div key={group.rung} className="space-y-2">
-                    <div className="flex items-baseline gap-2">
-                      <Badge variant="default">Option {group.rung}</Badge>
-                      <span className="text-sm font-semibold">{group.label}</span>
-                      <span className="text-xs text-muted-foreground">
-                        {group.options.length} {group.options.length === 1 ? "person" : "people"}
-                      </span>
-                    </div>
-                    <div className="space-y-2">
-                      {group.options.map((option) => (
-                        <OptionRow
-                          key={option.id}
-                          option={option}
-                          onStage={stageOption}
-                          onApply={basket.picks.length === 0 ? applyOption : null}
-                          applying={applyingId === option.id}
-                          staged={stagedIds.has(option.id)}
-                        />
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-
-            {result.alreadyCovering.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="text-base">On this shift ({result.alreadyCovering.length})</CardTitle>
-                  <CardDescription>
-                    Rostered here already, plus anyone a staged pick would put here — those
-                    are marked, because nothing is written until the basket is applied.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="flex flex-wrap gap-2">
-                    {result.alreadyCovering.map((m) => (
-                      <Badge
-                        key={m.employeeId}
-                        variant={m.staged ? "default" : "secondary"}
-                        className={m.staged ? "gap-1" : undefined}
-                      >
-                        {m.name}
-                        {m.team ? ` · ${m.team}` : ""}
-                        {m.staged && <span className="opacity-80">· staged</span>}
-                      </Badge>
-                    ))}
-                  </div>
-                </CardContent>
-              </Card>
-            )}
-
-            {result.blocked.length > 0 && (
-              <Card>
-                <CardHeader>
-                  <CardTitle className="flex items-center gap-2 text-base">
-                    <AlertTriangle className="h-4 w-4 text-rose-600" />
-                    Rule-blocked ({result.blocked.length})
-                  </CardTitle>
-                  <CardDescription>
-                    Options that would break a duty limit or a manpower minimum, with the rule
-                    each one fails.
-                  </CardDescription>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  {result.blocked.map((b) => (
-                    <div key={b.id} className="rounded-lg border border-dashed p-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium">{b.name}</span>
-                        {b.rating && <Badge variant="outline">{b.rating}</Badge>}
-                        {b.team && <Badge variant="outline">Team {b.team}</Badge>}
-                        <Badge variant="secondary">{b.strategyLabel}</Badge>
-                        {b.createsOpe && (
-                          <Badge className="border-violet-500/40 bg-violet-500/15 text-violet-700 hover:bg-violet-500/15 dark:text-violet-300">
-                            Extra duty (OPE)
-                          </Badge>
-                        )}
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                        <DutyTransition option={b} />
-                        <MutationTrail option={b} />
-                      </div>
-                      <ul className="mt-1.5 space-y-0.5 text-sm text-rose-700 dark:text-rose-400">
-                        {b.blockingFailures.map((f, i) => (
-                          <li key={i} className="flex items-start gap-1.5">
-                            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                            <span>
-                              <span className="font-medium">{f.title}</span> — {f.reason}
-                              {f.regulatoryRef && (
-                                <span className="text-muted-foreground"> ({f.regulatoryRef})</span>
-                              )}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                      {b.impact.releases.length > 0 && (
-                        <div className="mt-1.5 space-y-1 rounded-md border bg-muted/20 p-2">
-                          <span className="text-xs font-medium text-muted-foreground">
-                            Manpower effect
-                          </span>
-                          <PlanImpactTable impact={b.impact} />
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </CardContent>
-              </Card>
-            )}
-          </>
         )}
       </div>
     </DashboardLayout>

@@ -1,4 +1,6 @@
-import { useState, useMemo } from "react";
+import { memo, useState, useMemo } from "react";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { workingHoursPeaks } from "@/lib/workingHoursPeaks";
 import { DashboardLayout } from "@/components/DashboardLayout";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -79,7 +81,6 @@ interface ScheduleRow {
   employee_name: string;
   duty_date: string;
   duty_code: string;
-  duty_description: string;
 }
 
 interface ProfileRow {
@@ -110,32 +111,6 @@ interface EmployeeRow {
 
 type SortKey = "name" | "hours" | "days" | "avg" | "peak7";
 type SortDir  = "asc" | "desc";
-
-/* ──────────────────────────────────────────────────────────────
-   Client-side peak-window calculation (fallback path)
-────────────────────────────────────────────────────────────── */
-function calcPeakInWindow(
-  hoursByDate: Map<string, number>,
-  earliestDate: string,
-  latestDate: string,
-  windowDays: number,
-): number {
-  if (hoursByDate.size === 0) return 0;
-  let maxHours = 0;
-  let cursor = parseISO(earliestDate);
-  const lastStart = parseISO(latestDate);
-
-  while (cursor <= lastStart) {
-    let wh = 0;
-    for (let d = 0; d < windowDays; d++) {
-      const dayStr = format(addDays(cursor, d), "yyyy-MM-dd");
-      wh += (hoursByDate.get(dayStr) ?? 0);
-    }
-    if (wh > maxHours) maxHours = wh;
-    cursor = addDays(cursor, 1);
-  }
-  return maxHours;
-}
 
 /* ──────────────────────────────────────────────────────────────
    Calculate consecutive duty days violations
@@ -208,30 +183,6 @@ function calcConsecutiveDuty(allSchedules: ScheduleRow[]) {
   };
 }
 
-function calcLimits(allSchedules: ScheduleRow[]) {
-  if (!allSchedules.length) {
-    return {
-      peak7:  { hours: 0, breached: false },
-      peak30: { hours: 0, breached: false },
-    };
-  }
-  const hoursByDate = new Map<string, number>();
-  for (const row of allSchedules) {
-    hoursByDate.set(row.duty_date, getDutyHours(row.duty_code));
-  }
-  const sorted = [...allSchedules].sort((a, b) => a.duty_date.localeCompare(b.duty_date));
-  const earliestDate = sorted[0].duty_date;
-  const latestDate   = sorted[sorted.length - 1].duty_date;
-
-  const p7  = calcPeakInWindow(hoursByDate, earliestDate, latestDate, 7);
-  const p30 = calcPeakInWindow(hoursByDate, earliestDate, latestDate, 30);
-
-  return {
-    peak7:  { hours: p7,  breached: p7  > ATCO_LIMITS.peak7.hours  },
-    peak30: { hours: p30, breached: p30 > ATCO_LIMITS.peak30.hours },
-  };
-}
-
 /* ──────────────────────────────────────────────────────────────
    Fallback: build EmployeeRow[] from raw schedule + profile data
    (original approach — always works, just slower)
@@ -282,7 +233,7 @@ function buildFromRaw(
     const totalHours = monthSorted.reduce((s, r) => s + getDutyHours(r.duty_code), 0);
     const daysWorked = monthSorted.filter(r => getDutyHours(r.duty_code) > 0).length;
     const avgPerDay  = daysWorked > 0 ? Math.round((totalHours / daysWorked) * 10) / 10 : 0;
-    const limits     = calcLimits(empAll);
+    const limits     = workingHoursPeaks(empAll);
     const consecutiveDuty = calcConsecutiveDuty(empAll);
 
     rows.push({
@@ -582,9 +533,158 @@ function MobileEmployeeCard({ row, isExpanded, onToggle, monthStart, monthEnd, d
 }
 
 /* ──────────────────────────────────────────────────────────────
+   Employee rows
+────────────────────────────────────────────────────────────── */
+const EmployeeItem = memo(function EmployeeItem({
+  row, isExpanded, setExpandedCode, monthStart, monthEnd, daysInMonth: numDays, isMobile,
+}: Omit<MobileEmployeeCardProps, "onToggle"> & {
+  setExpandedCode: (code: string | null) => void;
+  isMobile: boolean;
+}) {
+  const onToggle = () => setExpandedCode(isExpanded ? null : row.code);
+  if (isMobile) {
+    return (
+      <MobileEmployeeCard
+        row={row}
+        isExpanded={isExpanded}
+        onToggle={onToggle}
+        monthStart={monthStart}
+        monthEnd={monthEnd}
+        daysInMonth={numDays}
+      />
+    );
+  }
+
+  const anyBreach   = row.limits.peak7.breached || row.limits.peak30.breached || row.consecutiveDuty.streakViolation;
+  const fillPct     = numDays > 0 ? Math.min((row.totalHours / (numDays * 6)) * 100, 100) : 0;
+  const hoursColour = row.totalHours > 200
+    ? "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300"
+    : row.totalHours > 140
+      ? "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
+      : "bg-primary/10 text-primary";
+
+  const mainRow = (
+    <TableRow
+      key={row.code}
+      className={`cursor-pointer transition-colors ${
+        anyBreach
+          ? "bg-red-50/40 dark:bg-red-950/10 hover:bg-red-50 dark:hover:bg-red-950/20"
+          : isExpanded
+            ? "bg-muted/30"
+            : "hover:bg-muted/20"
+      }`}
+      onClick={onToggle}
+    >
+      <TableCell className="pl-5 py-3">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="font-medium text-sm">{row.name}</span>
+            {anyBreach && (
+              <AlertTriangle className="h-3.5 w-3.5 text-red-500 flex-shrink-0" />
+            )}
+            {row.limits.peak7.hours > ATCO_LIMITS.peak7.hours * 0.85 && !anyBreach && (
+              <Flame className="h-3.5 w-3.5 text-amber-500 flex-shrink-0" />
+            )}
+          </div>
+          <div className="flex items-center gap-2 mt-0.5">
+            <span className="text-xs text-muted-foreground font-mono">{row.code}</span>
+            {row.shift !== "—" && (
+              <Badge variant="outline" className="text-[10px] h-4 px-1.5 py-0">
+                {row.shift}
+              </Badge>
+            )}
+          </div>
+          <div className="mt-1.5 h-1 w-full max-w-[120px] rounded-full bg-muted overflow-hidden">
+            <div
+              className={`h-full rounded-full ${fillPct > 80 ? "bg-red-500" : fillPct > 50 ? "bg-amber-500" : "bg-primary"}`}
+              style={{ width: `${fillPct}%` }}
+            />
+          </div>
+        </div>
+      </TableCell>
+
+      <TableCell className="text-right py-3">
+        <Badge className={`font-mono text-xs ${hoursColour}`} variant="secondary">
+          {row.totalHours}h
+        </Badge>
+      </TableCell>
+
+      <TableCell className="text-right text-sm hidden sm:table-cell py-3">
+        {row.daysWorked}d
+      </TableCell>
+
+      <TableCell className="text-right text-sm text-muted-foreground hidden md:table-cell py-3">
+        {row.avgPerDay}h
+      </TableCell>
+
+      <TableCell className="text-right hidden lg:table-cell py-3">
+        <span className={`text-sm font-medium ${row.limits.peak7.breached ? "text-red-500" : ""}`}>
+          {row.limits.peak7.hours}h
+        </span>
+        <span className={`ml-1 text-[10px] ${row.limits.peak7.breached ? "text-red-400" : "text-muted-foreground"}`}>
+          / {ATCO_LIMITS.peak7.hours}h
+        </span>
+      </TableCell>
+
+      <TableCell className="text-center hidden lg:table-cell py-3">
+        <div className="flex justify-center gap-1 flex-wrap">
+          {(["peak7", "peak30"] as const).map(k => {
+            const lim = row.limits[k];
+            const cap = ATCO_LIMITS[k];
+            return (
+              <span
+                key={k}
+                title={`${cap.label}: ${lim.hours}h / ${cap.hours}h`}
+                className={`inline-block text-[9px] font-bold rounded px-1 py-0.5 ${
+                  lim.breached
+                    ? "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300"
+                    : "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300"
+                }`}
+              >
+                {cap.label}
+              </span>
+            );
+          })}
+          {row.consecutiveDuty.streakViolation && (
+            <span
+              title={`Consecutive duty: ${row.consecutiveDuty.maxStreak}d / ${CONSECUTIVE_LIMITS.maxConsecutiveDays}d max`}
+              className="inline-block text-[9px] font-bold rounded px-1 py-0.5 bg-orange-100 text-orange-700 dark:bg-orange-900/50 dark:text-orange-300"
+            >
+              Streak
+            </span>
+          )}
+        </div>
+      </TableCell>
+
+      <TableCell className="text-right pr-3 py-3">
+        {isExpanded
+          ? <ChevronUp className="h-4 w-4 text-muted-foreground ml-auto" />
+          : <ChevronDown className="h-4 w-4 text-muted-foreground ml-auto" />}
+      </TableCell>
+    </TableRow>
+  );
+
+  const detailRow = isExpanded ? (
+    <TableRow key={`${row.code}-detail`} className="bg-muted/10 hover:bg-muted/10">
+      <TableCell colSpan={8} className="px-5 py-3">
+        <DayGrid
+          row={row}
+          monthStart={monthStart}
+          monthEnd={monthEnd}
+          daysInMonth={numDays}
+        />
+      </TableCell>
+    </TableRow>
+  ) : null;
+
+  return <>{mainRow}{detailRow}</>;
+});
+
+/* ──────────────────────────────────────────────────────────────
    Main page component
 ────────────────────────────────────────────────────────────── */
 export default function WorkingHours() {
+  const isMobile = useIsMobile();
   const [searchTerm,    setSearchTerm]    = useState("");
   const [selectedMonth, setSelectedMonth] = useState(() => format(new Date(), "yyyy-MM"));
   const [selectedShift, setSelectedShift] = useState("all");
@@ -611,11 +711,9 @@ export default function WorkingHours() {
   }, [selectedMonth]);
 
   /* ────────────────────────────────────────────────────────────
-     Data fetching — Redis + cache-first strategy:
-     1. Check Redis cache (20min TTL, multi-user)
-     2. Read from working_hours_cache table (instant, ~5ms)
-     3. If cache is empty, fall back to live RPC
-     4. If RPC fails, fall back to client-side computation
+     Read the precomputed month through the current session first. This
+     avoids Redis retries on cache hits and sees refreshed rows immediately.
+     Keep the API, RPC and local calculation as fallbacks.
   ─────────────────────────────────────────────────────────── */
   const {
     data: queryResult,
@@ -627,60 +725,9 @@ export default function WorkingHours() {
   } = useQuery({
     queryKey: ["working-hours-data", selectedMonth],
     queryFn: async (): Promise<{ rows: EmployeeRow[]; computedAt: string | null; source: "cache" | "rpc" | "fallback" | "cache_table" | "redis" }> => {
-      // Try the new Redis-cached API route first
-      try {
-        const { data: { session } } = await supabase.auth.getSession();
-        if (!session) throw new Error('Not authenticated');
-
-        const response = await fetch(`/api/working-hours?month=${selectedMonth}`, {
-          headers: {
-            'Authorization': `Bearer ${session.access_token}`,
-          },
-        });
-
-        if (response.ok) {
-          const result = await response.json();
-          
-          // Transform the data to match EmployeeRow format
-          const rows: EmployeeRow[] = result.rows.map((r: any) => ({
-            code: r.employee_code || r.code,
-            name: r.employee_name || r.name || r.employee_code || r.code,
-            shift: r.current_shift || r.shift || "—",
-            totalHours: r.total_hours ?? r.totalHours ?? 0,
-            daysWorked: r.days_worked ?? r.daysWorked ?? 0,
-            avgPerDay: Number(r.avg_per_day ?? r.avgPerDay) || 0,
-            limits: {
-              peak7: { 
-                hours: r.peak_7d_hours ?? r.limits?.peak7?.hours ?? 0, 
-                breached: !!(r.peak_7d_breached ?? r.limits?.peak7?.breached) 
-              },
-              peak30: { 
-                hours: r.peak_30d_hours ?? r.limits?.peak30?.hours ?? 0, 
-                breached: !!(r.peak_30d_breached ?? r.limits?.peak30?.breached) 
-              },
-            },
-            consecutiveDuty: {
-              maxStreak: r.max_streak ?? r.consecutiveDuty?.maxStreak ?? 0,
-              streakViolation: !!(r.streak_violation ?? r.consecutiveDuty?.streakViolation),
-              restViolations: r.rest_violations ?? r.consecutiveDuty?.restViolations ?? [],
-            },
-            dailySchedule: r.daily_schedule || r.dailySchedule || [],
-          }));
-
-          return { 
-            rows, 
-            computedAt: result.computedAt, 
-            source: result.source === 'cache_table' ? 'cache_table' : 'redis' 
-          };
-        }
-      } catch (err) {
-        console.warn('[working-hours] API call failed, falling back:', err);
-      }
-
-      // Fallback to direct Supabase queries if API fails
       // ── Fast path: read from cache table ────────────────────
       try {
-        const { data: cacheData, error: cacheError } = await (supabase as any)
+        const { data: cacheData, error: cacheError } = await supabase
           .from("working_hours_cache")
           .select("*")
           .eq("month", selectedMonth);
@@ -705,10 +752,60 @@ export default function WorkingHours() {
             },
             dailySchedule: r.daily_schedule || [],
           }));
-          return { rows, computedAt, source: "cache" };
+          return { rows, computedAt, source: "cache_table" };
         }
       } catch {
         // Cache table might not exist yet — fall through
+      }
+
+      // The API may still have a cached result or can run the summary RPC.
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (!session) throw new Error('Not authenticated');
+
+        const response = await fetch(`/api/working-hours?month=${selectedMonth}`, {
+          headers: {
+            'Authorization': `Bearer ${session.access_token}`,
+          },
+        });
+
+        if (response.ok) {
+          const result = await response.json();
+
+          // Transform the data to match EmployeeRow format
+          const rows: EmployeeRow[] = result.rows.map((r: any) => ({
+            code: r.employee_code || r.code,
+            name: r.employee_name || r.name || r.employee_code || r.code,
+            shift: r.current_shift || r.shift || "—",
+            totalHours: r.total_hours ?? r.totalHours ?? 0,
+            daysWorked: r.days_worked ?? r.daysWorked ?? 0,
+            avgPerDay: Number(r.avg_per_day ?? r.avgPerDay) || 0,
+            limits: {
+              peak7: {
+                hours: r.peak_7d_hours ?? r.limits?.peak7?.hours ?? 0,
+                breached: !!(r.peak_7d_breached ?? r.limits?.peak7?.breached)
+              },
+              peak30: {
+                hours: r.peak_30d_hours ?? r.limits?.peak30?.hours ?? 0,
+                breached: !!(r.peak_30d_breached ?? r.limits?.peak30?.breached)
+              },
+            },
+            consecutiveDuty: {
+              maxStreak: r.max_streak ?? r.consecutiveDuty?.maxStreak ?? 0,
+              streakViolation: !!(r.streak_violation ?? r.consecutiveDuty?.streakViolation),
+              restViolations: r.rest_violations ?? r.consecutiveDuty?.restViolations ?? [],
+            },
+            dailySchedule: r.daily_schedule || r.dailySchedule || [],
+          }));
+
+          return {
+            rows,
+            computedAt: result.computedAt,
+            source: result.source === 'cache_table' ? 'cache_table' : 'redis'
+          };
+        }
+      } catch (err) {
+        console.warn('[working-hours] API call failed, falling back:', err);
       }
 
       // ── Medium path: live RPC ───────────────────────────────
@@ -746,21 +843,21 @@ export default function WorkingHours() {
       // days either side, which the peak-7d/peak-30d rolling limits need, so it
       // is the widest schedule read in the app — and the one where OFFSET paging
       // was most likely to cross the statement timeout and fail outright.
-      const allRows = await fetchScheduleRowsInRange<ScheduleRow>({
-        startDate: queryStart,
-        endDate: queryEnd,
-      });
-
-      const { data: profData, error: profError } = await supabase
-        .from("profiles")
-        .select("employee_id, full_name, current_shift, is_hidden");
+      const [allRows, { data: profData, error: profError }] = await Promise.all([
+        fetchScheduleRowsInRange<ScheduleRow>({
+          startDate: queryStart,
+          endDate: queryEnd,
+          columns: "employee_code, employee_name, duty_date, duty_code",
+        }),
+        supabase.from("profiles").select("employee_id, full_name, current_shift, is_hidden"),
+      ]);
       if (profError) throw profError;
       const profiles = (profData || []) as unknown as ProfileRow[];
 
       const built = buildFromRaw(allRows, profiles, monthStart, monthEnd);
       return { rows: built, computedAt: null, source: "fallback" };
     },
-    staleTime: 5 * 60_000, // 5 minutes (backend has 20min Redis cache)
+    staleTime: 5 * 60_000,
     gcTime: 10 * 60_000, // 10 minutes
   });
 
@@ -856,6 +953,19 @@ export default function WorkingHours() {
       return sortDir === "asc" ? d : -d;
     });
   }, [employeeRows, selectedShift, searchTerm, sortKey, sortDir]);
+
+  const employeeList = displayRows.map(row => (
+    <EmployeeItem
+      key={row.code}
+      row={row}
+      isExpanded={expandedCode === row.code}
+      setExpandedCode={setExpandedCode}
+      monthStart={monthStart}
+      monthEnd={monthEnd}
+      daysInMonth={numDays}
+      isMobile={isMobile}
+    />
+  ));
 
   function toggleSort(key: SortKey) {
     if (sortKey === key) setSortDir(d => d === "asc" ? "desc" : "asc");
@@ -1315,8 +1425,8 @@ export default function WorkingHours() {
                 </Button>
               </div>
             ) : isLoading ? (
-              <>
-                <div className="space-y-3 px-4 pb-4 md:hidden">
+              isMobile ? (
+                <div className="space-y-3 px-4 pb-4">
                   {Array.from({ length: 4 }).map((_, i) => (
                     <div key={`wh-mobile-loading-${i}`} className="rounded-[24px] border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-950">
                       <div className="mb-4 flex items-center justify-between gap-3">
@@ -1339,7 +1449,8 @@ export default function WorkingHours() {
                     </div>
                   ))}
                 </div>
-                <div className="hidden px-5 pb-5 md:block">
+              ) : (
+                <div className="px-5 pb-5">
                   <div className="overflow-hidden rounded-lg border border-slate-200 dark:border-slate-700">
                   <div className="grid grid-cols-[minmax(180px,2fr)_repeat(4,minmax(90px,1fr))] gap-px bg-slate-200 dark:bg-slate-700">
                     {Array.from({ length: 5 }).map((_, i) => (
@@ -1370,7 +1481,7 @@ export default function WorkingHours() {
                     ))}
                   </div>
                 </div>
-              </>
+              )
             ) : displayRows.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-16 text-center px-5">
                 <AlertCircle className="h-10 w-10 text-muted-foreground opacity-50" />
@@ -1381,24 +1492,10 @@ export default function WorkingHours() {
                 </p>
               </div>
             ) : (
-              <>
-                <div className="space-y-3 px-4 pb-4 md:hidden">
-                  {displayRows.map(row => {
-                    const isExpanded = expandedCode === row.code;
-                    return (
-                      <MobileEmployeeCard
-                        key={row.code}
-                        row={row}
-                        isExpanded={isExpanded}
-                        onToggle={() => setExpandedCode(isExpanded ? null : row.code)}
-                        monthStart={monthStart}
-                        monthEnd={monthEnd}
-                        daysInMonth={numDays}
-                      />
-                    );
-                  })}
-                </div>
-                <div className="hidden overflow-x-auto md:block">
+              isMobile ? (
+                <div className="space-y-3 px-4 pb-4">{employeeList}</div>
+              ) : (
+                <div className="overflow-x-auto">
                   <Table>
                   <TableHeader>
                     <TableRow className="bg-muted/40 hover:bg-muted/40">
@@ -1433,136 +1530,11 @@ export default function WorkingHours() {
                   </TableHeader>
 
                   <TableBody>
-                    {displayRows.flatMap(row => {
-                      const isExpanded  = expandedCode === row.code;
-                      const anyBreach   = row.limits.peak7.breached || row.limits.peak30.breached || row.consecutiveDuty.streakViolation;
-                      const fillPct     = numDays > 0 ? Math.min((row.totalHours / (numDays * 6)) * 100, 100) : 0;
-                      const hoursColour = row.totalHours > 200
-                        ? "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300"
-                        : row.totalHours > 140
-                          ? "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300"
-                          : "bg-primary/10 text-primary";
-
-                      const mainRow = (
-                        <TableRow
-                          key={row.code}
-                          className={`cursor-pointer transition-colors ${
-                            anyBreach
-                              ? "bg-red-50/40 dark:bg-red-950/10 hover:bg-red-50 dark:hover:bg-red-950/20"
-                              : isExpanded
-                                ? "bg-muted/30"
-                                : "hover:bg-muted/20"
-                          }`}
-                          onClick={() => setExpandedCode(isExpanded ? null : row.code)}
-                        >
-                          <TableCell className="pl-5 py-3">
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className="font-medium text-sm">{row.name}</span>
-                                {anyBreach && (
-                                  <AlertTriangle className="h-3.5 w-3.5 text-red-500 flex-shrink-0" />
-                                )}
-                                {row.limits.peak7.hours > ATCO_LIMITS.peak7.hours * 0.85 && !anyBreach && (
-                                  <Flame className="h-3.5 w-3.5 text-amber-500 flex-shrink-0" />
-                                )}
-                              </div>
-                              <div className="flex items-center gap-2 mt-0.5">
-                                <span className="text-xs text-muted-foreground font-mono">{row.code}</span>
-                                {row.shift !== "—" && (
-                                  <Badge variant="outline" className="text-[10px] h-4 px-1.5 py-0">
-                                    {row.shift}
-                                  </Badge>
-                                )}
-                              </div>
-                              <div className="mt-1.5 h-1 w-full max-w-[120px] rounded-full bg-muted overflow-hidden">
-                                <div
-                                  className={`h-full rounded-full ${fillPct > 80 ? "bg-red-500" : fillPct > 50 ? "bg-amber-500" : "bg-primary"}`}
-                                  style={{ width: `${fillPct}%` }}
-                                />
-                              </div>
-                            </div>
-                          </TableCell>
-
-                          <TableCell className="text-right py-3">
-                            <Badge className={`font-mono text-xs ${hoursColour}`} variant="secondary">
-                              {row.totalHours}h
-                            </Badge>
-                          </TableCell>
-
-                          <TableCell className="text-right text-sm hidden sm:table-cell py-3">
-                            {row.daysWorked}d
-                          </TableCell>
-
-                          <TableCell className="text-right text-sm text-muted-foreground hidden md:table-cell py-3">
-                            {row.avgPerDay}h
-                          </TableCell>
-
-                          <TableCell className="text-right hidden lg:table-cell py-3">
-                            <span className={`text-sm font-medium ${row.limits.peak7.breached ? "text-red-500" : ""}`}>
-                              {row.limits.peak7.hours}h
-                            </span>
-                            <span className={`ml-1 text-[10px] ${row.limits.peak7.breached ? "text-red-400" : "text-muted-foreground"}`}>
-                              / {ATCO_LIMITS.peak7.hours}h
-                            </span>
-                          </TableCell>
-
-                          <TableCell className="text-center hidden lg:table-cell py-3">
-                            <div className="flex justify-center gap-1 flex-wrap">
-                              {(["peak7", "peak30"] as const).map(k => {
-                                const lim = row.limits[k];
-                                const cap = ATCO_LIMITS[k];
-                                return (
-                                  <span
-                                    key={k}
-                                    title={`${cap.label}: ${lim.hours}h / ${cap.hours}h`}
-                                    className={`inline-block text-[9px] font-bold rounded px-1 py-0.5 ${
-                                      lim.breached
-                                        ? "bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300"
-                                        : "bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300"
-                                    }`}
-                                  >
-                                    {cap.label}
-                                  </span>
-                                );
-                              })}
-                              {row.consecutiveDuty.streakViolation && (
-                                <span
-                                  title={`Consecutive duty: ${row.consecutiveDuty.maxStreak}d / ${CONSECUTIVE_LIMITS.maxConsecutiveDays}d max`}
-                                  className="inline-block text-[9px] font-bold rounded px-1 py-0.5 bg-orange-100 text-orange-700 dark:bg-orange-900/50 dark:text-orange-300"
-                                >
-                                  Streak
-                                </span>
-                              )}
-                            </div>
-                          </TableCell>
-
-                          <TableCell className="text-right pr-3 py-3">
-                            {isExpanded
-                              ? <ChevronUp className="h-4 w-4 text-muted-foreground ml-auto" />
-                              : <ChevronDown className="h-4 w-4 text-muted-foreground ml-auto" />}
-                          </TableCell>
-                        </TableRow>
-                      );
-
-                      const detailRow = isExpanded ? (
-                        <TableRow key={`${row.code}-detail`} className="bg-muted/10 hover:bg-muted/10">
-                          <TableCell colSpan={8} className="px-5 py-3">
-                            <DayGrid
-                              row={row}
-                              monthStart={monthStart}
-                              monthEnd={monthEnd}
-                              daysInMonth={numDays}
-                            />
-                          </TableCell>
-                        </TableRow>
-                      ) : null;
-
-                      return [mainRow, detailRow].filter(Boolean) as React.ReactElement[];
-                    })}
+                    {employeeList}
                   </TableBody>
                   </Table>
                 </div>
-              </>
+              )
             )}
           </CardContent>
         </Card>

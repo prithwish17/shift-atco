@@ -1,10 +1,28 @@
 import { useMemo } from "react";
 import { DashboardLayout } from "@/components/DashboardLayout";
-import { StatCard } from "@/components/StatCard";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Users, FileText, Shield, Clock, Calendar, Moon } from "lucide-react";
+import { Board, Pill } from "@/components/dashboard/Board";
+import {
+  ApprovalAlert,
+  ApprovalBoards,
+  AttendanceBoard,
+  Metric,
+  Shortcuts,
+} from "@/components/dashboard/Operations";
+import { AnnouncementBanner } from "@/components/announcements/AnnouncementBanner";
+import { useDashboardDate } from "@/hooks/useDashboardDate";
+import { useAttendance } from "@/hooks/useAttendance";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Users,
+  Shield,
+  CalendarDays,
+  Moon,
+  ClipboardList,
+  LayoutGrid,
+  Radar,
+  CalendarCheck,
+} from "lucide-react";
+import { format, parseISO, addDays } from "date-fns";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserProfile } from "@/hooks/useUsers";
@@ -19,8 +37,6 @@ import {
   useRosterAssignments,
   useRosterStatusEntries,
 } from "@/hooks/useDutyGrid";
-import { getLeaveTypeLabel } from "@/lib/leaveConstants";
-import { format } from "date-fns";
 import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { SCHEDULE_QUERY_OPTIONS } from "@/lib/scheduleQueryConfig";
@@ -41,33 +57,83 @@ type TeamProfileSummary = {
 
 export default function WSODashboard() {
   const { user } = useAuth();
-  const { profile } = useUserProfile(user?.id);
-  const { enabled: nightAllocationEnabled } = useNightAllocationEnabled();
-  const todayDate = new Date();
-  const today = format(todayDate, "yyyy-MM-dd");
+  const { profile, isLoading } = useUserProfile(user?.id);
+  return (
+    <DashboardLayout role="wso">
+      <div className="space-y-4 md:space-y-6">
+        <AnnouncementBanner />
+        {isLoading ? (
+          <p>Loading team…</p>
+        ) : profile?.current_shift?.trim() && user ? (
+          <TeamDashboard wsoTeam={normalizeTeamKey(profile.current_shift)} userId={user.id} />
+        ) : (
+          <Board title="Team unavailable" icon={<Users />}>
+            Check your team assignment with an administrator.
+          </Board>
+        )}
+      </div>
+    </DashboardLayout>
+  );
+}
 
-  // WSO's team from profile (e.g. "a", "b", "c")
-  const wsoTeam = normalizeTeamKey(profile?.current_shift);
+function TeamDashboard({ wsoTeam, userId }: { wsoTeam: string; userId: string }) {
+  const today = useDashboardDate();
+  const todayDate = parseISO(today);
+  const tomorrow = addDays(todayDate, 1);
+  const { enabled: nightAllocationEnabled } = useNightAllocationEnabled();
   const teamDutyToday = getTeamDutyForDateKey(wsoTeam, today);
   const teamDutyLabel = getTeamDutyLabel(teamDutyToday);
   const rosterShift =
-    teamDutyToday === "M" ? "Morning" :
-    teamDutyToday === "A" ? "Afternoon" :
-    teamDutyToday === "N" ? "Night" :
-    null;
+    teamDutyToday === "M"
+      ? "Morning"
+      : teamDutyToday === "A"
+        ? "Afternoon"
+        : teamDutyToday === "N"
+          ? "Night"
+          : null;
 
-  // Fetch leave requests filtered by WSO's team + Pending WSO status
-  const { data: teamLeaveRequests = [] } = useAllLeaveRequests(
-    wsoTeam ? { team: wsoTeam, status: 'Pending WSO' } : undefined
-  );
-  const { data: allExchanges } = useDutyExchanges();
-  const { data: baTests } = useBaTests();
-  const { data: roster, isLoading: rosterLoading } = useDutyRoster(todayDate, rosterShift || "__OFF__", wsoTeam);
-  const { data: assignments = [] } = useRosterAssignments(roster?.id);
-  const { data: leaveRecords = [] } = useGridLeaveRecords(todayDate);
-  const { data: extraDuties = [] } = useGridExtraDuties(roster?.id);
-  const { data: rosterStatusEntries = [] } = useRosterStatusEntries(todayDate, rosterShift || "__OFF__", wsoTeam || "");
-  const { data: teamProfiles = [] } = useQuery({
+  const {
+    data: teamLeaveRequests = [],
+    isLoading: leavesLoading,
+    isError: leavesError,
+  } = useAllLeaveRequests({ team: wsoTeam, status: "Pending WSO" });
+  const {
+    data: allExchanges = [],
+    isLoading: exchangesLoading,
+    isError: exchangesError,
+  } = useDutyExchanges();
+  const { data: baTests, isLoading: baLoading, isError: baError } = useBaTests();
+  const { attendance, isLoading: attendanceLoading } = useAttendance(rosterShift ? today : undefined);
+  const {
+    data: roster,
+    isLoading: rosterLoading,
+    isError: rosterError,
+  } = useDutyRoster(todayDate, rosterShift || "__OFF__", wsoTeam);
+  const {
+    data: assignments = [],
+    isLoading: positionsLoading,
+    isError: positionsError,
+  } = useRosterAssignments(roster?.id);
+  const {
+    data: leaveRecords = [],
+    isLoading: recordsLoading,
+    isError: recordsError,
+  } = useGridLeaveRecords(todayDate);
+  const {
+    data: extraDuties = [],
+    isLoading: extraLoading,
+    isError: extraError,
+  } = useGridExtraDuties(roster?.id);
+  const {
+    data: rosterStatusEntries = [],
+    isLoading: statusLoading,
+    isError: statusError,
+  } = useRosterStatusEntries(todayDate, rosterShift || "__OFF__", rosterShift ? wsoTeam : "");
+  const {
+    data: teamProfiles = [],
+    isLoading: teamLoading,
+    isError: teamError,
+  } = useQuery({
     queryKey: ["wso-team-profiles", wsoTeam],
     ...SCHEDULE_QUERY_OPTIONS,
     queryFn: async () => {
@@ -76,7 +142,7 @@ export default function WSODashboard() {
       const { data, error } = await supabase
         .from("profiles")
         .select("id, full_name, designation, employee_id, current_shift")
-        .neq("is_hidden" as any, true)
+        .neq("is_hidden" as never, true)
         .or(`current_shift.eq.${wsoTeam.toLowerCase()},current_shift.eq.${wsoTeam.toUpperCase()}`)
         .order("full_name");
       if (error) throw error;
@@ -85,400 +151,280 @@ export default function WSODashboard() {
     },
     enabled: !!wsoTeam,
   });
-  const { data: onDutyCountData = 0, isLoading: onDutyLoading } = useQuery({
-    queryKey: ["wso-on-duty-count", today, wsoTeam, teamDutyToday],
+
+  const codes = teamProfiles.map((p) => p.employee_id).filter(Boolean);
+  const {
+    data: onDuty = [],
+    isLoading: scheduleLoading,
+    isError: scheduleError,
+  } = useQuery({
+    queryKey: ["schedule", "wso-dashboard", today, wsoTeam, codes],
     ...SCHEDULE_QUERY_OPTIONS,
+    enabled: !!rosterShift && codes.length > 0,
     queryFn: async () => {
-      if (!wsoTeam) return 0;
-
-      const { data: shiftProfiles, error: profilesError } = await supabase
-        .from("profiles")
-        .select("employee_id, current_shift")
-        .neq("is_hidden" as any, true)
-        .or(`current_shift.eq.${wsoTeam.toLowerCase()},current_shift.eq.${wsoTeam.toUpperCase()}`);
-      if (profilesError) throw profilesError;
-
-      const employeeCodes = [...new Set((shiftProfiles || [])
-        .map((p: any) => p.employee_id)
-        .filter(Boolean))] as string[];
-      if (employeeCodes.length === 0) return 0;
-
-      const { data: schedules, error: schedulesError } = await supabase
-        .from("employee_schedules" as any)
-        .select("employee_code, duty_code")
+      const { data, error } = await supabase
+        .from("employee_schedules" as never)
+        .select("employee_code,duty_code")
         .eq("duty_date", today)
-        .in("employee_code", employeeCodes);
-      if (schedulesError) throw schedulesError;
-
-      return (schedules || []).filter((schedule: any) =>
-        isEligibleDutyForAttendance(schedule.duty_code, teamDutyToday)
-      ).length;
+        .in("employee_code", codes);
+      if (error) throw error;
+      return ((data || []) as { employee_code: string; duty_code: string | null }[])
+        .filter((r) => isEligibleDutyForAttendance(r.duty_code, teamDutyToday))
+        .map((r) => r.employee_code);
     },
-    enabled: !!wsoTeam,
   });
-
-  const shiftLabel = profile?.current_shift ? `${profile.current_shift.toUpperCase()} Shift` : "—";
-  const pendingExchanges = allExchanges?.filter(e => e.status === "pending_wso") || [];
-  const pendingCount = teamLeaveRequests.length + pendingExchanges.length;
+  const scheduled = new Set(onDuty);
+  const pendingExchanges = allExchanges.filter(
+    (e) =>
+      e.status === "pending_wso" &&
+      (e.has_unassigned_wso_step ||
+        e.pending_wso_approver_ids.includes(userId) ||
+        (!e.pending_wso_approver_ids.length && !e.approved_wso_approver_ids.length)),
+  );
   const latestBaTest = baTests?.[0];
-  const onDutyCount = typeof onDutyCountData === "number" ? onDutyCountData : 0;
   const teamProfileIds = useMemo(() => new Set(teamProfiles.map((member) => member.id)), [teamProfiles]);
   const markedAssignments = useMemo(
-    () => assignments
-      .filter((assignment) => assignment.employee_id)
-      .sort((left, right) => {
-        const leftLabel = left.position_label || left.position_name;
-        const rightLabel = right.position_label || right.position_name;
-        return leftLabel.localeCompare(rightLabel);
-      }),
-    [assignments]
+    () =>
+      assignments
+        .filter((assignment) => assignment.employee_id)
+        .sort((left, right) => {
+          const leftLabel = left.position_label || left.position_name;
+          const rightLabel = right.position_label || right.position_name;
+          return leftLabel.localeCompare(rightLabel);
+        }),
+    [assignments],
   );
   const teamLeaveRecords = useMemo(
-    () => leaveRecords
-      .filter((record) => teamProfileIds.has(record.employee_id))
-      .sort((left, right) => {
-        const leftName = left.profiles?.full_name || "";
-        const rightName = right.profiles?.full_name || "";
-        return leftName.localeCompare(rightName);
-      }),
-    [leaveRecords, teamProfileIds]
+    () =>
+      leaveRecords
+        .filter((record) => teamProfileIds.has(record.employee_id))
+        .sort((left, right) => {
+          const leftName = left.profiles?.full_name || "";
+          const rightName = right.profiles?.full_name || "";
+          return leftName.localeCompare(rightName);
+        }),
+    [leaveRecords, teamProfileIds],
   );
   const scheduleExtraDutyEntries = useMemo(
     () => rosterStatusEntries.filter((entry) => entry.unit?.toUpperCase() === "EXTRA DUTY"),
-    [rosterStatusEntries]
+    [rosterStatusEntries],
   );
-  const rosterStatusValue =
-    !rosterShift ? "Off" :
-    rosterLoading ? "..." :
-    roster ? `${markedAssignments.length}` : "Pending";
-  const rosterStatusDescription =
-    !rosterShift
-      ? `${teamDutyLabel} rotation today`
-      : roster
-        ? `${rosterShift} roster assignments`
-        : `No ${rosterShift.toLowerCase()} roster yet`;
-
+  const tabs = [
+    {
+      key: "positions",
+      label: "Positions",
+      loading: rosterLoading || positionsLoading,
+      error: rosterError || positionsError,
+      rows: markedAssignments.map((a) => ({
+        id: a.id,
+        title: a.position_label || a.position_name,
+        subtitle: [a.department, a.section_type].filter(Boolean).join(" · "),
+        name: a.profiles?.full_name || "Assigned employee",
+        detail: a.profiles?.designation || a.remark,
+      })),
+    },
+    {
+      key: "extra",
+      label: "Extra duty",
+      loading: rosterLoading || extraLoading || statusLoading,
+      error: rosterError || extraError || statusError,
+      rows: [
+        ...extraDuties.map((d) => ({
+          id: d.id,
+          title: d.profiles?.full_name || "Assigned employee",
+          subtitle: d.profiles?.designation,
+          name: d.duty_type,
+          detail: d.remarks,
+        })),
+        ...scheduleExtraDutyEntries.map((e) => ({
+          id: e.id,
+          title: e.employee_name,
+          subtitle: e.position,
+          name: "Schedule",
+          detail: null,
+        })),
+      ],
+    },
+    {
+      key: "leave",
+      label: "On leave",
+      loading: teamLoading || recordsLoading,
+      error: teamError || recordsError,
+      rows: teamLeaveRecords.map((r) => ({
+        id: r.id,
+        title: r.profiles?.full_name || "Team member",
+        subtitle: r.profiles?.designation,
+        name: r.leave_type,
+        detail: r.remarks,
+      })),
+    },
+  ];
+  const days = [
+    { label: "Today", date: todayDate, duty: teamDutyLabel },
+    {
+      label: "Tomorrow",
+      date: tomorrow,
+      duty: getTeamDutyLabel(getTeamDutyForDateKey(wsoTeam, format(tomorrow, "yyyy-MM-dd"))),
+    },
+  ];
   return (
-    <DashboardLayout role="wso">
-      <div className="space-y-6">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">WSO Dashboard</h1>
-          <p className="text-muted-foreground">
-            {shiftLabel} - Watch Supervision Officer
-          </p>
+    <>
+      <ApprovalAlert count={teamLeaveRequests.length + pendingExchanges.length} />
+      <Board title="Duty Overview" icon={<CalendarDays />} extra={<Pill tone="slate">Team {wsoTeam}</Pill>}>
+        <div className="grid grid-cols-2 gap-3 md:gap-4">
+          {days.map(({ label, date, duty }, index) => (
+            <div
+              key={label}
+              className={
+                index === 0
+                  ? "rounded-xl border border-blue-100 bg-blue-50/60 p-3 dark:border-blue-900 dark:bg-blue-950/30 md:p-4"
+                  : "rounded-xl border bg-gray-50 p-3 dark:bg-gray-800/60 md:p-4"
+              }
+            >
+              <div className="flex flex-wrap items-center justify-between gap-1 text-sm font-medium">
+                {label}
+                <span className="text-xs font-normal text-muted-foreground">
+                  {format(date, "EEE, dd MMM")}
+                </span>
+              </div>
+              <p className="mt-3 text-lg font-semibold md:text-xl">{duty}</p>
+            </div>
+          ))}
         </div>
-
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <Link to="/employee/schedule" className="block">
-            <StatCard
-              title="On Duty Today"
-              value={onDutyLoading ? "..." : onDutyCount}
-              icon={Users}
-              description={`${teamDutyLabel} duty attendance`}
+      </Board>
+      {rosterShift && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-3 lg:gap-6">
+          <Metric
+            title="On Duty Today"
+            icon={Users}
+            value={teamLoading || scheduleLoading ? "…" : teamError || scheduleError ? "—" : scheduled.size}
+            detail={teamError || scheduleError ? "Schedule unavailable" : "Scheduled team members"}
+            to="/wso/attendance"
+          />
+          <div className="order-last col-span-2 lg:order-none lg:col-span-1">
+            <AttendanceBoard
+              role="wso"
+              scheduled={scheduled}
+              attendance={teamError || scheduleError ? undefined : attendance}
+              loading={teamLoading || scheduleLoading || attendanceLoading}
             />
-          </Link>
-          <StatCard
-            title="Pending Requests"
-            value={pendingCount}
-            icon={FileText}
-            description="Leave & duty exchange"
-          />
-          <StatCard
-            title="BA Tests"
-            value={latestBaTest ? latestBaTest.selected_users.length : 0}
-            icon={Shield}
-            description={latestBaTest ? `Last: ${latestBaTest.test_date}` : "No tests yet"}
-          />
-          <StatCard
+          </div>
+          <Metric
             title="Roster Status"
-            value={rosterStatusValue}
-            icon={Calendar}
-            description={rosterStatusDescription}
+            icon={CalendarCheck}
+            value={rosterLoading ? "…" : rosterError ? "Unavailable" : roster ? "Available" : "Pending"}
+            detail={
+              roster && !positionsLoading && !positionsError
+                ? markedAssignments.length + " positions marked"
+                : "Manage roster →"
+            }
+            to="/wso/roster"
           />
         </div>
-
-        <div className="grid gap-4 md:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <CardTitle>Today's Shift Duty Roster</CardTitle>
-              <CardDescription>
-                {wsoTeam ? `Team ${wsoTeam} • ${teamDutyLabel}` : shiftLabel}
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="grid gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)_minmax(0,1fr)]">
-                <Card className="border-border/70 shadow-none">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="flex items-center justify-between text-base">
-                      Duty Positions
-                      <Badge variant="secondary">{markedAssignments.length} marked</Badge>
-                    </CardTitle>
-                    <CardDescription>
-                      {rosterShift ? `${rosterShift} assignments linked to today's roster` : "This team is off duty today"}
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="max-h-[360px] space-y-3 overflow-y-auto pr-2">
-                    {!rosterShift ? (
-                      <p className="rounded-xl border border-dashed px-4 py-6 text-sm text-muted-foreground">
-                        Team {wsoTeam} is on {teamDutyLabel.toLowerCase()} today, so no live shift roster is expected.
-                      </p>
-                    ) : rosterLoading ? (
-                      <p className="text-sm text-muted-foreground">Loading today's roster...</p>
-                    ) : markedAssignments.length > 0 ? (
-                      markedAssignments.map((assignment) => (
-                        <div key={assignment.id} className="flex items-start justify-between gap-3 rounded-xl border bg-muted/20 px-3 py-3">
-                          <div>
-                            <p className="font-medium">{assignment.position_label || assignment.position_name}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {assignment.department} • {assignment.section_type}
-                            </p>
-                          </div>
-                          <div className="text-right">
-                            <p className="font-medium">{assignment.profiles?.full_name || "Unassigned"}</p>
-                            <p className="text-xs text-muted-foreground">
-                              {assignment.profiles?.designation || assignment.remark || "Roster assignment"}
-                            </p>
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <p className="rounded-xl border border-dashed px-4 py-6 text-sm text-muted-foreground">
-                        No positions have been marked yet for this shift. Sync or update the roster to populate the duty grid.
-                      </p>
-                    )}
-                  </CardContent>
-                </Card>
-
-                <Card className="border-border/70 shadow-none">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="flex items-center justify-between text-base">
-                      Extra Duty
-                      <Badge variant="secondary">{extraDuties.length + scheduleExtraDutyEntries.length}</Badge>
-                    </CardTitle>
-                    <CardDescription>
-                      Extra duty linked to today's roster and schedule
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="max-h-[360px] space-y-3 overflow-y-auto pr-2">
-                    {extraDuties.length === 0 && scheduleExtraDutyEntries.length === 0 ? (
-                      <p className="rounded-xl border border-dashed px-4 py-6 text-sm text-muted-foreground">
-                        No extra duty entries recorded for today's shift.
-                      </p>
-                    ) : (
-                      <>
-                        {extraDuties.map((duty) => (
-                          <div key={duty.id} className="rounded-xl border bg-muted/20 px-3 py-3">
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <p className="font-medium">{duty.profiles?.full_name || "Assigned employee"}</p>
-                                <p className="text-xs text-muted-foreground">
-                                  {duty.profiles?.designation || "Roster-linked duty"}
-                                </p>
-                              </div>
-                              <Badge variant="outline">{duty.duty_type}</Badge>
-                            </div>
-                            {duty.remarks && (
-                              <p className="mt-2 text-xs text-muted-foreground">{duty.remarks}</p>
-                            )}
-                          </div>
-                        ))}
-                        {scheduleExtraDutyEntries.map((entry) => (
-                          <div key={entry.id} className="rounded-xl border bg-muted/20 px-3 py-3">
-                            <div className="flex items-start justify-between gap-3">
-                              <div>
-                                <p className="font-medium">{entry.employee_name}</p>
-                                <p className="text-xs text-muted-foreground">{entry.position || "Schedule entry"}</p>
-                              </div>
-                              <Badge variant="outline">Schedule</Badge>
-                            </div>
-                          </div>
-                        ))}
-                      </>
-                    )}
-                  </CardContent>
-                </Card>
-
-                <Card className="border-border/70 shadow-none">
-                  <CardHeader className="pb-3">
-                    <CardTitle className="flex items-center justify-between text-base">
-                      Leave
-                      <Badge variant="secondary">{teamLeaveRecords.length}</Badge>
-                    </CardTitle>
-                    <CardDescription>
-                      Team members marked on leave in today's schedule
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="max-h-[360px] space-y-3 overflow-y-auto pr-2">
-                    {teamLeaveRecords.length === 0 ? (
-                      <p className="rounded-xl border border-dashed px-4 py-6 text-sm text-muted-foreground">
-                        No leave is marked today for this team.
-                      </p>
-                    ) : (
-                      teamLeaveRecords.map((record) => (
-                        <div key={record.id} className="rounded-xl border bg-muted/20 px-3 py-3">
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <p className="font-medium">{record.profiles?.full_name || "Employee on leave"}</p>
-                              <p className="text-xs text-muted-foreground">
-                                {record.profiles?.designation || "Team member"}
-                              </p>
-                            </div>
-                            <Badge variant="outline">{record.leave_type}</Badge>
-                          </div>
-                          {record.remarks && (
-                            <p className="mt-2 text-xs text-muted-foreground">{record.remarks}</p>
-                          )}
-                        </div>
-                      ))
-                    )}
-                  </CardContent>
-                </Card>
-              </div>
-              <div className="mt-4 flex flex-wrap gap-3">
-                <Link to="/wso/roster" className="flex-1 min-w-[180px]">
-                  <Button variant="outline" className="w-full">
-                    View Full Roster
-                  </Button>
-                </Link>
-                <Link to="/wso/atc-grid" className="flex-1 min-w-[180px]">
-                  <Button variant="outline" className="w-full">
-                    Open Shift Duty Grid
-                  </Button>
-                </Link>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center justify-between">
-                Pending Requests
-                <Badge variant="secondary">{pendingCount}</Badge>
-              </CardTitle>
-              <CardDescription>
-                Leave and duty exchange approvals
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
-              <div className="space-y-4">
-                {teamLeaveRequests.slice(0, 5).map((req) => (
-                  <div key={req.id} className="flex items-center justify-between border-b pb-3 last:border-0">
-                    <div>
-                      <p className="font-medium">{req.employee_name}</p>
-                      <p className="text-sm text-muted-foreground">
-                        {getLeaveTypeLabel(req.leave_type)} — {format(new Date(req.start_date), 'dd MMM')}
-                        {req.start_date !== req.end_date && ` to ${format(new Date(req.end_date), 'dd MMM')}`}
-                        {' '}({req.total_days} day{req.total_days > 1 ? 's' : ''})
-                      </p>
+      )}
+      <Board title="Shift Actions" icon={<LayoutGrid />}>
+        <Shortcuts
+          actions={[
+            ["Mark Attendance", "/wso/attendance", ClipboardList],
+            ["Manage Roster", "/wso/roster", CalendarDays],
+            ["Shift Duty Grid", "/wso/atc-grid", LayoutGrid],
+            ...(nightAllocationEnabled
+              ? [["Night Channels", "/night-allocation?portal=wso", Moon] as [string, string, typeof Moon]]
+              : []),
+          ]}
+        />
+      </Board>
+      <ApprovalBoards
+        role="wso"
+        leaves={teamLeaveRequests}
+        exchanges={pendingExchanges}
+        leaveMessage={leavesLoading ? "Loading…" : leavesError ? "Requests unavailable" : undefined}
+        exchangeMessage={exchangesLoading ? "Loading…" : exchangesError ? "Requests unavailable" : undefined}
+      />
+      {rosterShift && (
+        <Board
+          title="Shift Roster"
+          subtitle={rosterShift + " · Team " + wsoTeam}
+          icon={<ClipboardList />}
+          extra={
+            <Link className="text-xs font-medium hover:underline" to="/wso/atc-grid">
+              Open grid →
+            </Link>
+          }
+        >
+          <Tabs defaultValue="positions">
+            <TabsList className="grid w-full grid-cols-3 sm:w-fit" aria-label="Shift roster">
+              {tabs.map((tab) => (
+                <TabsTrigger
+                  key={tab.key}
+                  value={tab.key}
+                  className="gap-1 px-1 text-[11px] sm:px-4 sm:text-sm"
+                >
+                  {tab.label}{" "}
+                  <span className="tabular-nums">
+                    {tab.loading
+                      ? "…"
+                      : tab.error || (!roster && tab.key === "positions")
+                        ? "—"
+                        : tab.rows.length}
+                  </span>
+                </TabsTrigger>
+              ))}
+            </TabsList>
+            {tabs.map((tab) => (
+              <TabsContent key={tab.key} value={tab.key} className="max-h-72 divide-y overflow-auto text-sm">
+                {tab.loading ? (
+                  <p className="py-3">Loading…</p>
+                ) : tab.error ? (
+                  <p className="py-3">Roster data unavailable</p>
+                ) : !roster && tab.key === "positions" ? (
+                  <Link className="block py-3 hover:underline" to="/wso/roster">
+                    Roster pending · Manage roster →
+                  </Link>
+                ) : !tab.rows.length ? (
+                  <p className="py-3 text-muted-foreground">No entries for this shift</p>
+                ) : (
+                  tab.rows.map((row) => (
+                    <div key={row.id} className="grid grid-cols-2 gap-4 break-words py-3 font-medium">
+                      <div>
+                        {row.title}
+                        <p className="text-xs font-normal text-muted-foreground">{row.subtitle}</p>
+                      </div>
+                      <div className="text-right">
+                        {row.name}
+                        <p className="text-xs font-normal text-muted-foreground">{row.detail}</p>
+                      </div>
                     </div>
-                    <Link to="/wso/leaves">
-                      <Button size="sm" variant="outline">Review</Button>
-                    </Link>
-                  </div>
-                ))}
-                {pendingExchanges.slice(0, 3).map((exchange) => (
-                  <div key={exchange.id} className="flex items-center justify-between border-b pb-3 last:border-0">
-                    <div>
-                      <p className="font-medium">{(exchange as any).requesting_user?.full_name || "Unknown"}</p>
-                      <p className="text-sm text-muted-foreground">
-                        Duty Exchange: {exchange.reason}
-                      </p>
-                    </div>
-                    <Link to="/wso/duty-exchange">
-                      <Button size="sm" variant="outline">Review</Button>
-                    </Link>
-                  </div>
-                ))}
-                {pendingCount === 0 && (
-                  <p className="text-sm text-muted-foreground text-center py-4">
-                    No pending requests
-                  </p>
+                  ))
                 )}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>BA Test Schedule</CardTitle>
-            <CardDescription>
-              Breath Analyzer test management
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <p className="font-medium">Latest Test</p>
-                  <p className="text-sm text-muted-foreground">
-                    {latestBaTest ? `${latestBaTest.test_date} - ${latestBaTest.selected_users.length} employees` : "No tests generated yet"}
-                  </p>
-                </div>
-                {latestBaTest && (
-                  <Badge variant={latestBaTest.completed ? "default" : "outline"}>
-                    {latestBaTest.completed ? "Completed" : "Pending"}
-                  </Badge>
-                )}
-              </div>
-              <Link to="/wso/ba-test">
-                <Button className="w-full">
-                  <Shield className="mr-2 h-4 w-4" />
-                  Generate BA Test List
-                </Button>
-              </Link>
-            </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle>Quick Actions</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <div className="grid gap-4 md:grid-cols-6">
-              <Link to="/wso/roster">
-                <Button variant="outline" className="w-full h-20 flex flex-col gap-2">
-                  <Calendar className="h-6 w-6" />
-                  Manage Roster
-                </Button>
-              </Link>
-              <Link to="/wso/attendance">
-                <Button variant="outline" className="w-full h-20 flex flex-col gap-2">
-                  <Users className="h-6 w-6" />
-                  Mark Attendance
-                </Button>
-              </Link>
-              <Link to="/wso/atc-grid">
-                <Button variant="outline" className="w-full h-20 flex flex-col gap-2">
-                  <Clock className="h-6 w-6" />
-                  Shift Duty Grid
-                </Button>
-              </Link>
-              <Link to="/wso/leaves">
-                <Button variant="outline" className="w-full h-20 flex flex-col gap-2">
-                  <FileText className="h-6 w-6" />
-                  Leave Requests
-                </Button>
-              </Link>
-              <Link to="/wso/ba-test">
-                <Button variant="outline" className="w-full h-20 flex flex-col gap-2">
-                  <Shield className="h-6 w-6" />
-                  BA Test
-                </Button>
-              </Link>
-              {nightAllocationEnabled && (
-                <Link to="/night-allocation?portal=wso">
-                  <Button variant="outline" className="w-full h-20 flex flex-col gap-2">
-                    <Moon className="h-6 w-6" />
-                    Night Channels
-                  </Button>
-                </Link>
-              )}
-            </div>
-          </CardContent>
-        </Card>
+              </TabsContent>
+            ))}
+          </Tabs>
+        </Board>
+      )}
+      <div className="grid gap-4 md:grid-cols-2 md:gap-6">
+        <Board
+          title="BA Test"
+          icon={<Shield />}
+          to="/wso/ba-test"
+          extra={latestBaTest && <Pill tone="slate">{latestBaTest.completed ? "Completed" : "Pending"}</Pill>}
+        >
+          <p className="text-sm">
+            {baLoading
+              ? "Loading…"
+              : baError
+                ? "Test data unavailable"
+                : latestBaTest
+                  ? `${latestBaTest.test_date} · ${latestBaTest.selected_users.length} selected`
+                  : "No tests generated yet"}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">Generate or manage test lists →</p>
+        </Board>
+        <Board title="OPE Assignments" icon={<Radar />} to="/wso/ope-assignments">
+          <p className="text-sm">Team {wsoTeam}</p>
+          <p className="mt-1 text-xs text-muted-foreground">View assignments →</p>
+        </Board>
       </div>
-    </DashboardLayout>
+    </>
   );
 }

@@ -1,0 +1,102 @@
+.availability-grid {
+  --line: #e5eaf0;
+  --divider: #cbd5e1;
+  --stripe: #f8fafc;
+  --section: #eef3f8;
+  --total: #def5f1;
+  --ink: #304158;
+  --accent: #10665f;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  text-align: center;
+}
+
+.dark .availability-grid {
+  --line: #243043;
+  --divider: #394962;
+  --stripe: #101a2c;
+  --section: #1c2a3e;
+  --total: #11383c;
+  --ink: #dbe5f1;
+  --accent: #85e4d5;
+}
+
+.availability-grid :is(th, td) {
+  padding: 6px 10px;
+  overflow-wrap: anywhere;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface, hsl(var(--background)));
+}
+
+.availability-grid tr > :nth-child(3n + 1),
+.availability-grid thead tr:last-child th:nth-child(3n) {
+  border-right-color: var(--divider);
+}
+
+.availability-grid thead {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  --surface: var(--stripe);
+  box-shadow: 0 2px 5px #0f172a0d;
+}
+
+.availability-grid thead tr:first-child th {
+  padding-block: 9px;
+  color: white;
+  background: #182840;
+  border-color: #354660;
+}
+
+.availability-grid thead tr:first-child .av-weekend { background: #373566; }
+.availability-grid thead tr:first-child .av-selected { background: #0f766e; }
+
+.availability-grid .av-label {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  padding-left: 16px;
+  text-align: left;
+  box-shadow: 3px 0 6px #0f172a08;
+}
+
+.availability-grid tbody tr:nth-child(even) { --surface: var(--stripe); }
+.availability-grid tbody tr[data-kind="header"] {
+  --surface: var(--section);
+  font-weight: 650;
+}
+
+.availability-grid tbody tr[data-pinned="AVAIL. ATCOs"] {
+  --surface: var(--total);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.availability-grid tbody tr[data-pinned] > * {
+  position: sticky;
+  top: var(--section-top);
+  z-index: 1;
+}
+
+.availability-grid tbody tr[data-pinned] > .av-label { z-index: 3; }
+.availability-grid tbody tr[data-kind="summary"] th { font-weight: 500; }
+.availability-grid tbody tr[data-kind="header"] th { box-shadow: inset 3px 0 #14b8a6; }
+.availability-grid tbody tr:hover > * { background: color-mix(in srgb, var(--surface, hsl(var(--background))), #14b8a6 8%); }
+
+@media (max-width: 767px) {
+  .availability-grid { font-size: 11px; }
+  .availability-grid :is(th, td) { padding: 5px 3px; }
+  .availability-grid .av-label { padding-left: 8px; }
+  .availability-grid .av-label span { font-size: 10px; }
+}
+
+/* Leave space to read names below the totals in short windows. */
+@media (max-height: 650px) {
+  .availability-grid tbody tr[data-pinned^="Group"] > * { top: auto; }
+}

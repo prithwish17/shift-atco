@@ -96,6 +96,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     lastUserIdRef.current = nextUserId;
+    clearUserContext();
 
     if (!nextUserId) {
       roleRequestIdRef.current += 1;

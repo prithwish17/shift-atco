@@ -143,6 +143,18 @@ export function rollingPeak(
   return max;
 }
 
+// All candidates revisit the same dates during before/after validation.
+// Cache calendar arithmetic only, never roster data or rule outcomes.
+const previousDates = new Map<string, string>();
+export function previousDate(date: string): string {
+  const cached = previousDates.get(date);
+  if (cached) return cached;
+  const previous = format(addDays(parseISO(date), -1), "yyyy-MM-dd");
+  if (previousDates.size >= 1024) previousDates.clear();
+  previousDates.set(date, previous);
+  return previous;
+}
+
 /** Window sum for a fixed `windowDays` window that ENDS on `endDate`. */
 export function windowSumEnding(
   hoursByDate: Map<string, number>,
@@ -150,8 +162,10 @@ export function windowSumEnding(
   windowDays: number,
 ): number {
   let sum = 0;
+  let cursor = endDate;
   for (let d = 0; d < windowDays; d++) {
-    sum += hoursByDate.get(format(addDays(parseISO(endDate), -d), "yyyy-MM-dd")) ?? 0;
+    sum += hoursByDate.get(cursor) ?? 0;
+    cursor = previousDate(cursor);
   }
   return sum;
 }
@@ -182,10 +196,10 @@ export function maxConsecutiveStreak(
 /** Consecutive working days ending ON (and including) `date`. */
 export function streakEndingOn(hoursByDate: Map<string, number>, date: string): number {
   let count = 0;
-  let cursor = parseISO(date);
-  while ((hoursByDate.get(format(cursor, "yyyy-MM-dd")) ?? 0) > 0) {
+  let cursor = date;
+  while ((hoursByDate.get(cursor) ?? 0) > 0) {
     count += 1;
-    cursor = addDays(cursor, -1);
+    cursor = previousDate(cursor);
   }
   return count;
 }

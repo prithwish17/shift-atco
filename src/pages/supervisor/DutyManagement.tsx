@@ -10,15 +10,10 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import {
-    Popover,
-    PopoverContent,
-    PopoverTrigger,
-} from "@/components/ui/popover";
-import { Search, Filter, ChevronLeft, ChevronRight, Loader2, RefreshCcw, RotateCcw, X } from "lucide-react";
+import { ScheduleColumnFilter } from "./ScheduleColumnFilter";
+import { employeeFilter, withoutDateFilters, type ColumnFilters } from "./scheduleFilters";
+import { Search, ChevronLeft, ChevronRight, Loader2, RefreshCcw, RotateCcw, X } from "lucide-react";
 import { format } from "date-fns";
 import { DUTY_CODES, DUTY_DESCRIPTIONS } from "@/hooks/useEmployeeSchedules";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -31,24 +26,13 @@ import { fetchScheduleRowsInRange } from "@/data-access/schedule-reads";
 import { STICKY_COLUMN_SHADOW, STICKY_HEADER_SHADOW } from "@/lib/stickyShadow";
 
 /* ── Types ── */
-interface ScheduleEntry {
-    id: string;
+interface ScheduleGridCell {
     employee_code: string;
-    employee_name: string;
     duty_date: string;
     duty_code: string;
-    duty_description: string;
 }
 
-/**
- * The grid only ever reads a cell's duty code, so the month query selects four
- * columns rather than the whole row — on a 30-day month that is a materially
- * smaller payload than `ScheduleEntry`.
- */
-type ScheduleGridCell = Pick<ScheduleEntry, "id" | "employee_code" | "duty_date" | "duty_code">;
-
 interface ProfileLite {
-    id: string;
     employee_id: string | null;
     full_name: string | null;
     current_shift: string | null;
@@ -218,7 +202,7 @@ export default function DutyManagement() {
     const [currentYear, setCurrentYear] = useState(now.getFullYear());
     const [currentMonth, setCurrentMonth] = useState(now.getMonth());
     const [searchQuery, setSearchQuery] = useState("");
-    const [selectedTeams, setSelectedTeams] = useState<string[]>([]);
+    const [filters, setFilters] = useState<ColumnFilters>({});
     const [sortBy, setSortBy] = useState<"name" | "empId" | "team">("name");
     const [lastScheduleChange, setLastScheduleChange] = useState<LastScheduleChange | null>(null);
     const [isSyncingDatabase, setIsSyncingDatabase] = useState(false);
@@ -248,12 +232,16 @@ export default function DutyManagement() {
         const grid = gridRef.current;
         if (!grid) return;
 
-        setGridScrollMetrics({
+        const next = {
             scrollLeft: grid.scrollLeft,
             scrollWidth: grid.scrollWidth,
             clientWidth: grid.clientWidth,
             trackWidth: horizontalTrackRef.current?.clientWidth || 0,
-        });
+        };
+        setGridScrollMetrics(prev =>
+            prev.scrollLeft === next.scrollLeft && prev.scrollWidth === next.scrollWidth &&
+            prev.clientWidth === next.clientWidth && prev.trackWidth === next.trackWidth ? prev : next
+        );
     }, []);
 
     const setGridHorizontalScroll = useCallback((nextScrollLeft: number) => {
@@ -305,20 +293,20 @@ export default function DutyManagement() {
     }, [updateGridScrollMetrics]);
 
     /* ── Data fetching ── */
-    const { data: profiles = [], isLoading: profilesLoading } = useQuery({
+    const { data: profiles = [], isLoading: profilesLoading, isLoadingError: profilesFailed } = useQuery({
         queryKey: ["duty-management-profiles"],
         queryFn: async () => {
             const { data, error } = await supabase
                 .from("profiles")
-                .select("id, employee_id, full_name, current_shift")
-                .neq("is_hidden" as any, true)
+                .select("employee_id, full_name, current_shift")
+                .neq("is_hidden", true)
                 .order("full_name");
             if (error) throw error;
             return (data || []) as unknown as ProfileLite[];
         },
         staleTime: 5 * 60 * 1000,
     });
-    const upsertSchedule = useMutation({
+    const { mutate: saveDuty, isPending: isSaving } = useMutation({
         // Shared with the Availability Finder's apply path — see
         // data-access/schedule.repository.ts. The optimistic cache update below
         // stays here because it is specific to this page's grid.
@@ -329,10 +317,10 @@ export default function DutyManagement() {
             await queryClient.cancelQueries({ queryKey: gridKey });
 
             // Snapshot previous data for rollback
-            const prev = queryClient.getQueryData<ScheduleEntry[]>(gridKey);
+            const prev = queryClient.getQueryData<ScheduleGridCell[]>(gridKey);
 
             // Optimistically update the single cell in cache
-            queryClient.setQueryData<ScheduleEntry[]>(gridKey, (old) => {
+            queryClient.setQueryData<ScheduleGridCell[]>(gridKey, (old) => {
                 if (!old) return old;
                 const normCode = employeeCode.trim().toUpperCase();
                 const idx = old.findIndex(
@@ -349,17 +337,14 @@ export default function DutyManagement() {
                 }
                 if (idx >= 0) {
                     const updated = [...old];
-                    updated[idx] = { ...updated[idx], duty_code: dutyCode, duty_description: DUTY_DESCRIPTIONS[dutyCode] || dutyCode };
+                    updated[idx] = { ...updated[idx], duty_code: dutyCode };
                     return updated;
                 }
                 return [...old, {
-                    id: `optimistic-${normCode}-${dutyDate}`,
                     employee_code: employeeCode,
-                    employee_name: "",
                     duty_date: dutyDate,
                     duty_code: dutyCode,
-                    duty_description: DUTY_DESCRIPTIONS[dutyCode] || dutyCode,
-                } as ScheduleEntry];
+                }];
             });
 
             return { prev };
@@ -375,20 +360,22 @@ export default function DutyManagement() {
         },
     });
 
-    const { data: schedules = [], isLoading: schedulesLoading } = useQuery({
+    const { data: schedules = [], isLoading: schedulesLoading, isLoadingError: schedulesFailed } = useQuery({
         queryKey: scheduleKeys.grid(startDate, endDate),
         ...SCHEDULE_QUERY_OPTIONS,
-        // Keyset-paged (see schedule-reads.ts).  This used to ask for an exact
-        // `count` and then fire every OFFSET page in parallel: the count alone is
-        // a full scan, and the deep pages re-scan and discard everything before
-        // them, so under concurrent load the whole grid failed with a 500 once
-        // the month held enough rows.
-        queryFn: () =>
-            fetchScheduleRowsInRange<ScheduleGridCell>({
-                startDate,
-                endDate,
-                columns: "id, employee_code, duty_date, duty_code",
-            }),
+        // Five balanced ranges keep the longest chain of 1,000-row pages
+        // short while leaving a connection available for the profile query.
+        queryFn: async () => {
+            const ranges = 5;
+            const windows = Array.from({ length: ranges }, (_, index) =>
+                fetchScheduleRowsInRange<ScheduleGridCell>({
+                    startDate: dates[Math.floor(index * dates.length / ranges)].key,
+                    endDate: dates[Math.floor((index + 1) * dates.length / ranges) - 1].key,
+                    columns: "employee_code, duty_date, duty_code",
+                })
+            );
+            return (await Promise.all(windows)).flat();
+        },
         enabled: !!startDate && !!endDate,
     });
 
@@ -429,27 +416,19 @@ export default function DutyManagement() {
         return Array.from(merged).sort((a, b) => a.localeCompare(b));
     }, [employeeRows]);
 
-    useEffect(() => {
-        setSelectedTeams((prev) => {
-            if (teamOptions.length === 0) return [];
-            if (prev.length === 0) return teamOptions;
-            const filtered = prev.filter((t) => teamOptions.includes(t));
-            return filtered.length > 0 ? filtered : teamOptions;
+    const applyFilter = (column: string, values?: ReadonlySet<string>) => {
+        setFilters(prev => {
+            const next = { ...prev };
+            if (values) next[column] = values;
+            else delete next[column];
+            return next;
         });
-    }, [teamOptions]);
+    };
+    const filterProps = { employees: employeeRows, duties: scheduleMap, teams: teamOptions, onApply: applyFilter };
 
-    /* ── Filtering and sorting ── */
     const filteredEmployees = useMemo(() => {
-        const query = searchQuery.toLowerCase().trim();
         return employeeRows
-            .filter((emp) => {
-                const matchesSearch =
-                    !query ||
-                    emp.name.toLowerCase().includes(query) ||
-                    emp.code.toLowerCase().includes(query);
-                const matchesTeam = selectedTeams.includes(emp.team);
-                return matchesSearch && matchesTeam;
-            })
+            .filter(employeeFilter(filters, scheduleMap, searchQuery))
             .sort((a, b) => {
                 switch (sortBy) {
                     case "name": return a.name.localeCompare(b.name);
@@ -458,13 +437,14 @@ export default function DutyManagement() {
                     default: return 0;
                 }
             });
-    }, [employeeRows, searchQuery, selectedTeams, sortBy]);
+    }, [employeeRows, searchQuery, filters, scheduleMap, sortBy]);
 
     /* ── Handlers ── */
     const navigateMonth = (direction: "prev" | "next") => {
         let m = currentMonth, y = currentYear;
         if (direction === "prev") { m--; if (m < 0) { m = 11; y--; } }
         else { m++; if (m > 11) { m = 0; y++; } }
+        setFilters(withoutDateFilters);
         setCurrentMonth(m);
         setCurrentYear(y);
     };
@@ -481,7 +461,7 @@ export default function DutyManagement() {
         if (previousDutyCode === newCode) return;
 
         // Fire-and-forget — optimistic update makes it feel instant
-        upsertSchedule.mutate(
+        saveDuty(
             {
                 employeeCode: empCode,
                 employeeName: empName,
@@ -507,7 +487,7 @@ export default function DutyManagement() {
                         after: { duty_code: newCode },
                     });
                 },
-                onError: (err: any) => {
+                onError: (err) => {
                     toast({
                         title: "Update failed",
                         description: err?.message || "Error",
@@ -516,13 +496,13 @@ export default function DutyManagement() {
                 },
             }
         );
-    }, [scheduleMap, upsertSchedule, toast]);
+    }, [scheduleMap, saveDuty, toast]);
 
     const handleUndoLastChange = useCallback(() => {
         if (!lastScheduleChange) return;
 
         const restoredDuty = lastScheduleChange.previousDutyCode || "blank";
-        upsertSchedule.mutate(
+        saveDuty(
             {
                 employeeCode: lastScheduleChange.employeeCode,
                 employeeName: lastScheduleChange.employeeName,
@@ -545,7 +525,7 @@ export default function DutyManagement() {
                     });
                     setLastScheduleChange(null);
                 },
-                onError: (err: any) => {
+                onError: (err) => {
                     toast({
                         title: "Undo failed",
                         description: err?.message || "Unable to restore the previous duty.",
@@ -554,7 +534,7 @@ export default function DutyManagement() {
                 },
             }
         );
-    }, [lastScheduleChange, toast, upsertSchedule]);
+    }, [lastScheduleChange, toast, saveDuty]);
 
     const handleSyncWithDatabase = useCallback(async () => {
         setIsSyncingDatabase(true);
@@ -567,10 +547,10 @@ export default function DutyManagement() {
                 title: "Synced with database",
                 description: "The latest schedule and employee records have been reloaded.",
             });
-        } catch (err: any) {
+        } catch (err) {
             toast({
                 title: "Sync failed",
-                description: err?.message || "Unable to refresh data from the database.",
+                description: err instanceof Error ? err.message : "Unable to refresh data from the database.",
                 variant: "destructive",
             });
         } finally {
@@ -578,12 +558,6 @@ export default function DutyManagement() {
         }
     }, [queryClient, toast]);
 
-    const toggleTeam = (team: string) => {
-        setSelectedTeams((prev) => prev.includes(team) ? prev.filter((t) => t !== team) : [...prev, team]);
-    };
-    const toggleAllTeams = () => {
-        setSelectedTeams((prev) => prev.length === teamOptions.length ? [] : [...teamOptions]);
-    };
     const monthLabel = new Date(currentYear, currentMonth).toLocaleDateString("en-US", { month: "long", year: "numeric" });
 
     const isLoading = profilesLoading || schedulesLoading;
@@ -599,8 +573,8 @@ export default function DutyManagement() {
     /* ── Column virtualizer — only render visible date columns (like a spreadsheet) ── */
     const COL_PX = 112; // w-28 = 7rem = 112px
     const EMP_ID_W = isMobile ? 92 : 128;
-    const TEAM_W = isMobile ? 40 : 64;
-    const NAME_W = isMobile ? 180 : 208;
+    const TEAM_W = isMobile ? 54 : 64;
+    const NAME_W = isMobile ? 166 : 208;
     const LEFT_PANEL_W = EMP_ID_W + TEAM_W + NAME_W;
     const COL_OVERSCAN = 3;
     const colVirtualizer = useVirtualizer({
@@ -618,8 +592,7 @@ export default function DutyManagement() {
     useEffect(() => {
         if (gridRef.current) gridRef.current.scrollTop = 0;
         if (namesRef.current) namesRef.current.scrollTop = 0;
-        rowVirtualizer.scrollToIndex(0);
-    }, [currentMonth, currentYear, searchQuery, selectedTeams, sortBy]);
+    }, [currentMonth, currentYear, searchQuery, filters, sortBy]);
 
     useEffect(() => {
         updateGridScrollMetrics();
@@ -733,38 +706,11 @@ export default function DutyManagement() {
                             )}
                         </div>
 
-                        <Popover>
-                            <PopoverTrigger asChild>
-                                <Button variant="outline" size="sm" className="gap-2">
-                                    <Filter className="h-4 w-4" />
-                                    Team Filter
-                                    {selectedTeams.length < teamOptions.length && (
-                                        <span className="ml-1 px-1.5 py-0.5 bg-primary text-primary-foreground text-xs rounded-full">
-                                            {selectedTeams.length}
-                                        </span>
-                                    )}
-                                </Button>
-                            </PopoverTrigger>
-                            <PopoverContent className="w-56" align="start">
-                                <div className="space-y-3">
-                                    <div className="font-semibold text-sm">Filter by Team</div>
-                                    <div className="flex items-center space-x-2 pb-2 border-b">
-                                        <Checkbox id="dm-all" checked={selectedTeams.length === teamOptions.length} onCheckedChange={toggleAllTeams} />
-                                        <label htmlFor="dm-all" className="text-sm font-medium cursor-pointer">Select All</label>
-                                    </div>
-                                    {teamOptions.map((t) => (
-                                        <div key={t} className="flex items-center space-x-2">
-                                            <Checkbox id={`dm-t-${t}`} checked={selectedTeams.includes(t)} onCheckedChange={() => toggleTeam(t)} />
-                                            <label htmlFor={`dm-t-${t}`} className="text-sm font-medium cursor-pointer">Team {t}</label>
-                                        </div>
-                                    ))}
-                                </div>
-                            </PopoverContent>
-                        </Popover>
+                        <ScheduleColumnFilter {...filterProps} column="team" label="Team" selected={filters.team} toolbar />
 
                         <div className="flex items-center gap-2">
                             <span className="text-sm text-muted-foreground">Sort by:</span>
-                            <Select value={sortBy} onValueChange={(v: any) => setSortBy(v)}>
+                            <Select value={sortBy} onValueChange={(v: typeof sortBy) => setSortBy(v)}>
                                 <SelectTrigger className="w-[130px] h-9">
                                     <SelectValue />
                                 </SelectTrigger>
@@ -780,7 +726,7 @@ export default function DutyManagement() {
                             variant="outline"
                             size="sm"
                             onClick={handleSyncWithDatabase}
-                            disabled={isSyncingDatabase || upsertSchedule.isPending}
+                            disabled={isSyncingDatabase || isSaving}
                             className="gap-2"
                         >
                             {isSyncingDatabase ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCcw className="h-4 w-4" />}
@@ -791,20 +737,24 @@ export default function DutyManagement() {
                             variant="outline"
                             size="sm"
                             onClick={handleUndoLastChange}
-                            disabled={!lastScheduleChange || upsertSchedule.isPending}
+                            disabled={!lastScheduleChange || isSaving}
                             className="gap-2"
                         >
                             <RotateCcw className="h-4 w-4" />
                             Undo
                         </Button>
 
-                        {upsertSchedule.isPending && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
+                        {isSaving && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
                     </div>
 
-                    {(searchQuery || selectedTeams.length < teamOptions.length) && (
-                        <p className="text-xs text-muted-foreground mt-2">
+                    {(searchQuery || Object.keys(filters).length > 0) && (
+                        <div className="flex items-center gap-3 text-xs text-muted-foreground mt-2">
                             Showing {filteredEmployees.length} of {employeeRows.length} employees
-                        </p>
+                            <button type="button" className="text-primary underline" onClick={() => {
+                                setFilters({});
+                                setSearchQuery("");
+                            }}>Clear all filters</button>
+                        </div>
                     )}
 
                     {lastScheduleChange ? (
@@ -827,53 +777,13 @@ export default function DutyManagement() {
 
                 {/* ── SCROLLABLE: Table Grid ── */}
                 {isLoading ? (
-                    <div className="flex-1 overflow-hidden bg-background p-4 md:p-6">
-                        <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-                            <div className="space-y-2">
-                                <Skeleton className="h-6 w-64 bg-slate-200 dark:bg-slate-700" />
-                                <Skeleton className="h-4 w-80 max-w-full bg-slate-200 dark:bg-slate-700" />
-                            </div>
-                            <div className="flex gap-2">
-                                <Skeleton className="h-9 w-28 bg-slate-200 dark:bg-slate-700" />
-                                <Skeleton className="h-9 w-28 bg-slate-200 dark:bg-slate-700" />
-                            </div>
-                        </div>
-                        <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
-                            <div className="grid grid-cols-[220px_repeat(12,minmax(48px,1fr))] gap-px bg-slate-200 dark:bg-slate-700">
-                                <div className="bg-slate-100 p-3 dark:bg-slate-800">
-                                    <Skeleton className="h-4 w-32 bg-slate-300 dark:bg-slate-600" />
-                                </div>
-                                {Array.from({ length: 12 }).map((_, i) => (
-                                    <div key={`dm-head-${i}`} className="bg-slate-100 p-3 dark:bg-slate-800">
-                                        <Skeleton className="mx-auto h-4 w-8 bg-slate-300 dark:bg-slate-600" />
-                                    </div>
-                                ))}
-                                {Array.from({ length: 10 }).map((_, row) => (
-                                    <div key={`dm-row-${row}`} className="contents">
-                                        <div className="bg-white p-3 dark:bg-slate-900">
-                                            <Skeleton className="h-4 w-36 bg-slate-200 dark:bg-slate-700" />
-                                        </div>
-                                        {Array.from({ length: 12 }).map((_, col) => (
-                                            <div key={`dm-cell-${row}-${col}`} className="bg-white p-2 dark:bg-slate-900">
-                                                <Skeleton className="h-7 w-full bg-slate-200 dark:bg-slate-700" />
-                                            </div>
-                                        ))}
-                                    </div>
-                                ))}
-                            </div>
-                        </div>
-                        <div className="mt-5 grid gap-3 sm:grid-cols-2">
-                            <div className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
-                                <Skeleton className="mb-3 h-4 w-40 bg-slate-200 dark:bg-slate-700" />
-                                <Skeleton className="h-3 w-full bg-slate-200 dark:bg-slate-700" />
-                            </div>
-                            <div className="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
-                                <Skeleton className="mb-3 h-4 w-40 bg-slate-200 dark:bg-slate-700" />
-                                <Skeleton className="h-3 w-full bg-slate-200 dark:bg-slate-700" />
-                            </div>
-                        </div>
+                    <div role="status" className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
+                        <Loader2 className="size-4 animate-spin" /> Loading schedule…
                     </div>
-
+                ) : profilesFailed || schedulesFailed ? (
+                    <div role="alert" className="flex flex-1 items-center justify-center text-sm">
+                        Could not load the schedule. Use Sync to try again.
+                    </div>
                 ) : (
                     <div className="flex-1 flex flex-col overflow-hidden min-h-0">
                         <div className="flex-1 flex overflow-hidden min-h-0">
@@ -891,14 +801,20 @@ export default function DutyManagement() {
                             >
                                 {/* Left header */}
                                 <div className={`flex ${ROW_H} border-b-2 border-gray-400 bg-muted flex-shrink-0 ${STICKY_HEADER_SHADOW}`}>
-                                    <div style={{ width: EMP_ID_W }} className="px-2 flex items-center justify-center border-r border-gray-300 shrink-0">
-                                        <span className="font-semibold text-xs truncate">Emp ID</span>
+                                    <div style={{ width: EMP_ID_W }} className="border-r border-gray-300 shrink-0">
+                                        <ScheduleColumnFilter {...filterProps} column="code" label="Employee ID" selected={filters.code}>
+                                            Emp ID
+                                        </ScheduleColumnFilter>
                                     </div>
-                                    <div style={{ width: TEAM_W }} className="px-1 flex items-center justify-center border-r border-gray-300 shrink-0">
-                                        <span className="font-semibold text-xs">Tm</span>
+                                    <div style={{ width: TEAM_W }} className="border-r border-gray-300 shrink-0">
+                                        <ScheduleColumnFilter {...filterProps} column="team" label="Team" selected={filters.team}>
+                                            Team
+                                        </ScheduleColumnFilter>
                                     </div>
-                                    <div style={{ width: NAME_W }} className="px-2 flex items-center shrink-0">
-                                        <span className="font-semibold text-xs truncate">Name</span>
+                                    <div style={{ width: NAME_W }} className="border-r border-gray-300 shrink-0">
+                                        <ScheduleColumnFilter {...filterProps} column="name" label="Name" selected={filters.name}>
+                                            Name
+                                        </ScheduleColumnFilter>
                                     </div>
                                 </div>
 
@@ -969,16 +885,20 @@ export default function DutyManagement() {
                                             return (
                                                 <div
                                                     key={date.key}
-                                                    className={`absolute top-0 h-full box-border px-2 flex flex-col items-center justify-center border-r border-gray-300 ${date.isWeekend ? "bg-muted" : ""}`}
+                                                    className={`absolute top-0 h-full box-border border-r border-gray-300 ${date.isWeekend ? "bg-muted" : ""}`}
                                                     style={{
                                                         width: virtualCol.size,
                                                         transform: `translateX(${virtualCol.start}px)`,
                                                     }}
                                                 >
-                                                    <span className="font-semibold text-xs leading-tight">{date.label}</span>
-                                                    <span className={`text-[10px] leading-tight ${date.isWeekend ? "text-destructive font-medium" : "text-muted-foreground"}`}>
-                                                        {date.dayOfWeek}
-                                                    </span>
+                                                    <ScheduleColumnFilter {...filterProps} column={date.key} label={date.label} selected={filters[date.key]}>
+                                                        <span className="flex flex-col leading-tight">
+                                                            {date.label}
+                                                            <span className={`text-[10px] ${date.isWeekend ? "text-destructive font-medium" : "text-muted-foreground"}`}>
+                                                                {date.dayOfWeek}
+                                                            </span>
+                                                        </span>
+                                                    </ScheduleColumnFilter>
                                                 </div>
                                             );
                                         })}

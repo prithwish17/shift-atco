@@ -16,7 +16,7 @@ import { addDays, differenceInCalendarDays, format, parseISO } from "date-fns";
 import { getDutyHours, getDutyStartMinutes } from "@/lib/dutyConfig";
 import { parseDutyTokens } from "@/lib/teamDutyRotation";
 import { activeExemption, effectiveParams, getRuleMeta, isRuleEnabled, ruleWeight } from "./registry";
-import { classifyDuty, streakEndingOn, windowSumEnding, type EmployeeTimeline } from "./rosterState";
+import { classifyDuty, previousDate as prevDay, streakEndingOn, windowSumEnding, type EmployeeTimeline } from "./rosterState";
 import type { LedgerEntry, Verdict } from "./types";
 
 const EPOCH = "2000-01-01";
@@ -49,7 +49,7 @@ function componentSpans(date: string, code: string | null | undefined) {
 /* ── Timeline helpers ─────────────────────────────────────────────────────── */
 
 const shift = (n: number) => (date: string) => format(addDays(parseISO(date), n), "yyyy-MM-dd");
-const prevDay = shift(-1);
+
 
 function dutyOn(tl: EmployeeTimeline, date: string) {
   return tl.dutyByDate.get(date) ?? null;

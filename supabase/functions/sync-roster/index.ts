@@ -1,6 +1,6 @@
 import { supabase } from '../_shared/supabase.ts'
 import { logApiCall } from '../_shared/logger.ts'
-import { getTeamDutyForDate, shiftIsoDate, violatesRotation } from '../_shared/dutyRotation.ts'
+import { getTeamDutyForDate, violatesRotation } from '../_shared/dutyRotation.ts'
 
 const ENDPOINT  = '/functions/v1/sync-roster'
 const ALL_TEAMS = ['A', 'B', 'C', 'D', 'E']
@@ -27,15 +27,6 @@ const CELL_RANGE_RE = /^[A-Z]{1,3}\d{1,4}(:[A-Z]{1,3}\d{1,4})?$/
 
 const toCellRange = (value: unknown): string | null =>
   typeof value === 'string' && CELL_RANGE_RE.test(value.trim()) ? value.trim() : null
-
-/**
- * True when a write failed only because `rosters.cell_range` does not exist
- * yet — the function deployed ahead of its migration.  The write is retried
- * without the column rather than failing the whole sync.
- */
-const missingCellRangeColumn = (error: { message?: string; code?: string } | null) =>
-  Boolean(error && /cell_range/.test(error.message ?? '') &&
-    (error.code === 'PGRST204' || error.code === '42703' || /column/i.test(error.message ?? '')))
 
 // Normalise shift values to title-case ("NIGHT" → "Night") so queries
 // and the frontend work consistently regardless of the API's casing.
@@ -125,9 +116,6 @@ function getISTDateString(offsetDays = 0): string {
   ist.setUTCDate(ist.getUTCDate() + offsetDays)
   return ist.toISOString().split('T')[0]
 }
-
-/** How far either side of the synced date the rotation sweep looks. */
-const SWEEP_WINDOW_DAYS = 7
 
 /**
  * Kill switch for the sweep, which is the one part of this function that deletes
@@ -354,10 +342,11 @@ async function fetchTeamRoster(
 
 Deno.serve(async (req) => {
   const start = Date.now()
-  let status: 'success' | 'error' = 'success'
+  let status: 'success' | 'partial' | 'error' = 'success'
   let message   = ''
   let totalRows = 0
   let sweptRows = 0
+  let changes = { written: 0, removed: 0, swept: 0 }
 
   const body  = await req.json().catch(() => ({}))
   const shift: string = body.shift ?? 'Morning'
@@ -421,129 +410,24 @@ Deno.serve(async (req) => {
       // to avoid duplicate key violations within the same batch.
       const seen = new Set<string>()
       const dedupedRecords = allRecords.filter(r => {
-        const key = `${r.date}|${r.shift}|${r.team}|${r.employee_name}|${r.unit}|${r.position}`
+        const key = JSON.stringify([r.date, r.shift, r.team, r.employee_name, r.unit, r.position])
         if (seen.has(key)) return false
         seen.add(key)
         return true
       })
 
-      // Replace each (date, shift, team) slice the fetch covered.  The order here
-      // matters: this used to DELETE the slice and then upsert, so any upsert
-      // failure left the shift with no data at all and no way back — exactly what
-      // happened when the ON CONFLICT target did not match a real constraint.
-      // Now the new rows go in first and stale ones are removed only afterwards,
-      // so a failure leaves the previous roster untouched.
-      const combos = new Set<string>()
-      dedupedRecords.forEach(r => combos.add(`${r.date}|${r.shift}|${r.team}`))
-
-      const rowKey = (r: { date: string; shift: string; team: string;
-                           employee_name: string; unit: string; position: string }) =>
-        `${r.date}|${r.shift}|${r.team}|${r.employee_name}|${r.unit}|${r.position}`
-
-      // 1. Snapshot what is currently stored for these slices, before any write.
-      const existing: Array<{ id: string; key: string }> = []
-      for (const combo of combos) {
-        const [d, s, t] = combo.split('|')
-        const { data, error: selErr } = await supabase
-          .from('rosters')
-          .select('id, date, shift, team, employee_name, unit, position')
-          .eq('date', d)
-          .eq('shift', s)
-          .eq('team', t)
-        if (selErr) throw selErr
-        for (const r of data ?? []) existing.push({ id: r.id, key: rowKey(r) })
-      }
-
-      // 2. Write the fresh roster.  Nothing has been removed yet, so if this
-      //    throws the previous data is still intact.
-      const upsertRosters = (rows: RosterRecord[]) =>
-        supabase.from('rosters').upsert(rows, {
-          count: 'exact',
-          onConflict: 'date,shift,team,employee_name,unit,position',
-        })
-
-      let { error: insErr, count } = await upsertRosters(dedupedRecords)
-      if (missingCellRangeColumn(insErr)) {
-        console.warn('[sync-roster] rosters.cell_range is missing — apply 20261218120000_roster_cell_range.sql. Writing without it.')
-        ;({ error: insErr, count } = await upsertRosters(
-          dedupedRecords.map(({ cell_range: _omit, ...rest }) => rest),
-        ))
-      }
-
-      if (insErr) throw insErr
-      totalRows = count ?? dedupedRecords.length
-
-      // 3. Only now drop rows the new roster no longer contains (a duty that was
-      //    removed or reassigned).  Failures here are non-fatal: the current
-      //    roster is already correct, at worst a stale row lingers until the next
-      //    sync, which is far safer than deleting first.
-      const freshKeys = new Set(dedupedRecords.map(rowKey))
-      const staleIds = existing.filter(r => !freshKeys.has(r.key)).map(r => r.id)
-
-      for (let i = 0; i < staleIds.length; i += 100) {
-        const chunk = staleIds.slice(i, i + 100)
-        const { error: delErr } = await supabase.from('rosters').delete().in('id', chunk)
-        if (delErr) console.error('[sync-roster] Stale row cleanup failed:', delErr)
-      }
-
-      if (staleIds.length > 0) {
-        console.log(`[sync-roster] Removed ${staleIds.length} stale row(s)`)
-      }
-
-      // 4. Sweep rotation-impossible rows out of the window around this sync.
-      //
-      //    Step 3 can only reach dates that came back in *this* scrape, because
-      //    `combos` is built from the fetched records.  A tab that was mis-dated
-      //    before the guard above existed wrote its rows under a date no later
-      //    sync ever asks for, so nothing would reconcile them and they would sit
-      //    in the table forever — which is exactly how a one-keystroke typo in
-      //    the sheet became permanent.  The rotation predicate is exact, so a row
-      //    it rejects is garbage no matter how it got written.
-      //
-      //    Scoped to this shift and to a few days either side: wide enough to
-      //    catch the realistic typo (a wrong day or month digit lands nearby),
-      //    narrow enough that one sync never rewrites unrelated history.  Legacy
-      //    rows still holding a non-ISO date fall outside the string range and
-      //    are left alone; the normalise migration is what handles those.
-      const sweepFrom = shiftIsoDate(targetDate, -SWEEP_WINDOW_DAYS)
-      const sweepTo   = shiftIsoDate(targetDate,  SWEEP_WINDOW_DAYS)
-
-      const { data: windowRows, error: sweepSelErr } = await supabase
-        .from('rosters')
-        .select('id, date, shift, team')
-        .eq('shift', normaliseShift(shift))
-        .gte('date', sweepFrom)
-        .lte('date', sweepTo)
-
-      if (sweepSelErr) {
-        console.error('[sync-roster] Rotation sweep read failed:', sweepSelErr)
-      } else {
-        const impossibleIds = (windowRows ?? [])
-          .filter((r) => violatesRotation(r.date, r.shift, r.team))
-          .map((r) => r.id)
-
-        if (impossibleIds.length > 0 && !rotationSweepEnabled()) {
-          console.warn(
-            `[sync-roster] ${impossibleIds.length} rotation-impossible row(s) left in place ` +
-            `(ROSTER_ROTATION_SWEEP=off): ${sweepFrom}..${sweepTo}`,
-          )
-        }
-
-        for (let i = 0; rotationSweepEnabled() && i < impossibleIds.length; i += 100) {
-          const chunk = impossibleIds.slice(i, i + 100)
-          const { error: sweepDelErr } = await supabase.from('rosters').delete().in('id', chunk)
-          // Non-fatal, same as the stale cleanup: the roster just written is
-          // already correct, and the next sync sweeps again.
-          if (sweepDelErr) console.error('[sync-roster] Rotation sweep failed:', sweepDelErr)
-          else sweptRows += chunk.length
-        }
-
-        if (sweptRows > 0) {
-          console.log(`[sync-roster] Swept ${sweptRows} rotation-impossible row(s) from ${sweepFrom}..${sweepTo}`)
-        }
-      }
+      const { data, error } = await supabase.rpc('reconcile_roster', {
+        p_rows: dedupedRecords,
+        p_shift: normaliseShift(shift),
+        p_target: rotationSweepEnabled() ? targetDate : null,
+      })
+      if (error) throw error
+      totalRows = dedupedRecords.length
+      changes = data
+      sweptRows = changes.swept
     }
 
+    if (errors.length || skippedDates || rotationRejects) status = 'partial'
     const breakdown = perTeamCounts.join(' ')
     const skippedNote = skippedDates > 0 ? `; ${skippedDates} row(s) skipped (unparseable date)` : ''
     const rejectNote = rotationRejects > 0
@@ -553,8 +437,8 @@ Deno.serve(async (req) => {
     const warnNote = warnings.length > 0 ? `; ${warnings.join('; ')}` : ''
     const notes = `${skippedNote}${rejectNote}${sweptNote}${warnNote}`
 
-    message = errors.length > 0
-      ? `Partial: ${totalRows} rows [${breakdown}], ${errors.length} team(s) affected — ${errors.join('; ')}${notes}`
+    message = status === 'partial'
+      ? `Partial: ${totalRows} rows [${breakdown}], ${errors.length} team(s) failed ${errors.join('; ')}${notes}`
       : `Synced ${totalRows} rows for ${shift} on ${targetDate} [${breakdown}]${notes}`
 
   } catch (err) {
@@ -563,8 +447,11 @@ Deno.serve(async (req) => {
     console.error('[sync-roster] Fatal:', err)
   }
 
-  // Use derived per-shift job name so each sync_jobs row gets its own last_run update
-  const jobName = deriveJobName(shift)
+  // Queue delays and multiple runs per hour make the clock an unreliable ID.
+  const requested = req.headers.get('x-cron-job-name') ?? body.__cron_job_name
+  const jobName = typeof requested === 'string' && /^roster-(morning|afternoon|night)-[0-9]{2}h[0-9]{0,2}$/.test(requested)
+    ? requested : deriveJobName(shift)
+  message += `; ${changes.written} written, ${changes.removed} removed`
 
   await logApiCall({
     endpoint:         ENDPOINT,
@@ -573,10 +460,12 @@ Deno.serve(async (req) => {
     duration_ms:      Date.now() - start,
     triggered_by:     'pg_cron',
     job_name:         jobName,
-    records_affected: totalRows,
+    records_affected: changes.written + changes.removed + changes.swept,
+    metadata: { totalRows, ...changes },
+    log_level: status === 'partial' ? 'warn' : undefined,
   })
 
-  return new Response(JSON.stringify({ status, message, totalRows }), {
+  return new Response(JSON.stringify({ status, message, totalRows, ...changes }), {
     headers: { 'Content-Type': 'application/json' },
     status:  status === 'error' ? 500 : 200,
   })

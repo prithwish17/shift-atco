@@ -1,0 +1,21 @@
+name = "atcora-analytics"
+main = "index.mjs"
+compatibility_date = "2026-04-01"
+workers_dev = true
+preview_urls = false
+
+[observability]
+enabled = false
+
+[vars]
+ALLOWED_ORIGINS = "https://atcora.in,https://www.atcora.in"
+POSTHOG_REGION = "us"
+SENTRY_PROJECT_ID = "4511163144339456"
+
+[[durable_objects.bindings]]
+name = "REPORTS"
+class_name = "Reports"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Reports"]

@@ -2807,6 +2807,7 @@ export type Database = {
       }
     }
     Functions: {
+      admin_dashboard_accounts: { Args: never; Returns: Json }
       activate_leave_sheet_source: {
         Args: {
           p_label: string

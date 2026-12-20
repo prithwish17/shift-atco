@@ -243,10 +243,13 @@ export default function RosterDisplayMode({
         <div className="rd-date">
           <b>{format(date, "EEE, d MMM yyyy")}</b>
           {derivedFromSchedules && <div>From schedules</div>}
-          {refreshFailed && group ? <strong className="rd-warning">Refresh failed</strong> :
-            live && group && !unpublishedMessage && (
-              <div><strong className="rd-live">Live</strong> <time>{format(now, "HH:mm")}</time></div>
-            )}
+          <div className="rd-location">
+            <span className="rd-airport">NSCBIA Kolkata</span>
+            {refreshFailed && group ? <strong className="rd-warning">Refresh failed</strong> :
+              live && group && !unpublishedMessage && (
+                <span><strong className="rd-live">Live</strong> <time>{format(now, "HH:mm")}</time></span>
+              )}
+          </div>
         </div>
       </header>
       <main ref={contentRef} className="rd-stage">{body}</main>

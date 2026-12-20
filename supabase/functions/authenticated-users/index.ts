@@ -1,5 +1,6 @@
 declare const Deno: any
 
+import { loginDecision } from './access.ts'
 import { supabase } from '../_shared/supabase.ts'
 
 const CORS_HEADERS = {
@@ -89,6 +90,57 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
+    if (req.method === 'POST') {
+      const body = await req.json().catch(() => null)
+      if (body?.action === 'set-missing-login') {
+        const reply = (value: object, status = 200) => new Response(JSON.stringify(value), {
+          status, headers: { ...CORS_HEADERS, 'Content-Type': 'application/json' },
+        })
+        const { userId, employeeId, disabled } = body
+        if (typeof disabled !== 'boolean' || typeof userId !== 'string' ||
+            !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(userId) ||
+            typeof employeeId !== 'string' || !employeeId || userId === user.id) {
+          return reply({ error: 'Invalid account or login state' }, 400)
+        }
+
+        const [profile, roles, account] = await Promise.all([
+          supabase.from('profiles').select('employee_id').eq('id', userId).single(),
+          supabase.from('user_roles').select('role').eq('user_id', userId),
+          supabase.auth.admin.getUserById(userId),
+        ])
+        if (profile.error || profile.data?.employee_id !== employeeId || roles.error ||
+            account.error || !account.data.user) {
+          return reply({ error: 'Unable to verify employee account' }, 409)
+        }
+
+        let missing = false
+        if (disabled) {
+          const { data, error } = await supabase.from('app_settings')
+            .select('value').eq('key', 'missing_employees_data').single()
+          if (error) throw error
+          const rows = JSON.parse(data.value)
+          missing = Array.isArray(rows) && rows.some(row => row?.employee_id === employeeId)
+        }
+        const target = account.data.user
+        const decision = loginDecision({
+          disabled, missing,
+          admin: roles.data.some((row: { role: string }) => row.role === 'admin'),
+          banned: Date.parse(target.banned_until || '') > Date.now(),
+          managed: target.app_metadata?.missing_api_disabled === true,
+        })
+        if (decision === 'update') {
+          const { error } = await supabase.auth.admin.updateUserById(userId, {
+            ban_duration: disabled ? '876000h' : 'none',
+            app_metadata: { missing_api_disabled: disabled },
+          })
+          if (error) throw error
+        } else if (decision !== 'unchanged') {
+          return reply({ error: decision }, 409)
+        }
+        return reply({ userId, disabled })
+      }
+    }
+
     const allUsers: AuthUser[] = []
     const perPage = 200
 

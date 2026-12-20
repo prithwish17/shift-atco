@@ -1,0 +1,1227 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <title>Atcora — Employee Walkthrough (Vertical)</title>
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <script src="assets/audio-energy.js"></script>
+    <style>
+      /* ─── Canvas ─────────────────────────────────────────────────────────── */
+      :root {
+        --navy: #0b1934;
+        --navy-2: #122849;
+        --sky: #38bdf8;
+        --sky-300: #7dd3fc;
+        --green: #4ee1a0;
+        --primary: #174ab0;
+        --ink: #111827;
+        --muted: #64748b;
+        --line: #e5e7eb;
+      }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0;
+        background: var(--navy);
+        font-family: Inter, "Helvetica Neue", Arial, sans-serif;
+        color: #fff;
+        -webkit-font-smoothing: antialiased;
+      }
+      #root { position: relative; width: 1080px; height: 1920px; overflow: hidden; }
+      #bg, #stage { position: absolute; inset: 0; width: 1080px; height: 1920px; }
+
+      /* ─── Background: navy sky, radar rings from the logo, soft glows ──────── */
+      #bgFill { position: absolute; inset: 0; background: var(--navy); }
+      #glow {
+        position: absolute; left: -160px; top: 618px; width: 1400px; height: 1400px;
+        border-radius: 50%;
+        background: radial-gradient(circle at 50% 50%, rgba(56,189,248,0.30) 0%, rgba(56,189,248,0.12) 34%, rgba(56,189,248,0) 66%);
+      }
+      #glow2 {
+        position: absolute; left: -520px; top: 1250px; width: 1000px; height: 1000px; border-radius: 50%;
+        background: radial-gradient(circle at 50% 50%, rgba(78,225,160,0.14) 0%, rgba(78,225,160,0) 62%);
+      }
+      #glow3 {
+        position: absolute; left: -260px; top: -380px; width: 1000px; height: 1000px; border-radius: 50%;
+        background: radial-gradient(circle at 50% 50%, rgba(23,74,176,0.35) 0%, rgba(23,74,176,0) 65%);
+      }
+      .ring {
+        position: absolute; border-radius: 50%;
+        border: 2px solid rgba(125,211,252,0.16);
+      }
+      #sweepWrap { position: absolute; left: -160px; top: 618px; width: 1400px; height: 1400px; }
+      #sweep {
+        position: absolute; inset: 0; border-radius: 50%;
+        background: conic-gradient(from 0deg, rgba(56,189,248,0) 0deg, rgba(56,189,248,0) 300deg, rgba(56,189,248,0.10) 345deg, rgba(125,211,252,0.24) 360deg);
+      }
+      #blip {
+        position: absolute; width: 14px; height: 14px; border-radius: 50%;
+        left: 966px; top: 700px; background: var(--green);
+        box-shadow: 0 0 22px 6px rgba(78,225,160,0.45);
+      }
+
+      /* ─── Brand mark ─────────────────────────────────────────────────────── */
+      #brandLogo {
+        position: absolute; left: 60px; top: 46px; width: 64px; height: 64px;
+        border-radius: 16px; display: block;
+      }
+      #brandWords { position: absolute; left: 142px; top: 48px; width: 360px; height: 60px; }
+      .bw-name { font-size: 30px; font-weight: 700; letter-spacing: -0.01em; line-height: 34px; }
+      .bw-sub { font-family: "JetBrains Mono", monospace; font-size: 16px; letter-spacing: 0.22em; color: var(--sky-300); line-height: 22px; }
+
+      /* ─── Left instruction panels ─────────────────────────────────────────── */
+      .chapter {
+        position: absolute; left: 60px; top: 222px; width: 960px; height: 580px;
+        opacity: 0; visibility: hidden;
+      }
+      .eyebrow {
+        font-family: "JetBrains Mono", monospace; font-size: 22px; font-weight: 700;
+        letter-spacing: 0.18em; color: var(--sky-300); line-height: 30px; opacity: 0;
+      }
+      .title {
+        margin: 14px 0 0; font-size: 70px; font-weight: 700; letter-spacing: -0.025em;
+        line-height: 1.04; color: #fff; max-width: 960px; opacity: 0;
+      }
+      .divider {
+        width: 140px; height: 5px; border-radius: 3px; margin-top: 26px;
+        background: var(--sky); transform-origin: 0 50%;
+      }
+      .steps { margin-top: 34px; }
+      .step { display: flex; gap: 22px; align-items: flex-start; margin-bottom: 24px; opacity: 0; }
+      .marker {
+        flex: 0 0 48px; width: 48px; height: 48px; border-radius: 50%;
+        border: 2.5px solid rgba(125,211,252,0.6); color: var(--sky-300);
+        font-family: "JetBrains Mono", monospace; font-weight: 700; font-size: 22px;
+        display: flex; align-items: center; justify-content: center; margin-top: 1px;
+      }
+      .txt { margin: 0; font-size: 36px; line-height: 1.3; color: #fff; max-width: 890px; }
+      .ui {
+        display: inline-block; font-weight: 700; color: #fff; line-height: 1.15;
+        padding: 2px 14px 4px; margin: 0 2px; border-radius: 12px;
+        background: rgba(255,255,255,0.10); border: 1.5px solid rgba(255,255,255,0.28);
+      }
+      .ui svg { width: 30px; height: 30px; vertical-align: -5px; }
+      .w { display: inline-block; font-weight: 700; color: rgba(255,255,255,0.78); }
+      .intro .title { font-size: 100px; max-width: 960px; }
+      .sub { margin: 28px 0 0; font-size: 34px; line-height: 1.3; color: rgba(255,255,255,0.78); opacity: 0; }
+      .sub b { color: var(--sky-300); font-weight: 700; }
+
+      /* ─── Chapter rail ───────────────────────────────────────────────────── */
+      #rail { position: absolute; left: 30px; top: 134px; height: 44px; width: 1020px; display: flex; gap: 8px; justify-content: center; }
+      .chip {
+        height: 42px; display: flex; align-items: center; gap: 7px; padding: 0 13px 0 6px;
+        border-radius: 21px; border: 1.5px solid rgba(255,255,255,0.2);
+        background: rgba(255,255,255,0.05); color: rgba(255,255,255,0.8);
+        font-size: 17px; font-weight: 700; white-space: nowrap; opacity: 0;
+      }
+      .cn { position: relative; width: 28px; height: 28px; border-radius: 50%; background: rgba(255,255,255,0.12); }
+      .cn .num {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+        font-family: "JetBrains Mono", monospace; font-size: 15px;
+      }
+      .cn .chk { position: absolute; left: 5px; top: 5px; width: 18px; height: 18px; opacity: 0; color: var(--green); }
+
+      /* ─── Outro lockup ───────────────────────────────────────────────────── */
+      #endLogo { position: absolute; left: 440px; top: 540px; width: 200px; height: 200px; border-radius: 40px; opacity: 0; display: block; }
+      #endLine {
+        position: absolute; left: 60px; top: 800px; width: 960px; margin: 0;
+        text-align: center; font-size: 96px; font-weight: 700; letter-spacing: -0.025em; line-height: 1.1; opacity: 0;
+      }
+      #endLine span { display: block; }
+      #endLine .accent { color: var(--sky-300); }
+      #endSub {
+        position: absolute; left: 60px; top: 1170px; width: 960px; margin: 0; text-align: center;
+        font-size: 36px; color: rgba(255,255,255,0.8); opacity: 0;
+      }
+      #endSub b { font-family: "JetBrains Mono", monospace; color: var(--green); font-weight: 700; }
+
+      /* ─── Phone ──────────────────────────────────────────────────────────── */
+      #phoneScale { position: absolute; left: 256.8px; top: 740px; width: 480px; height: 980px; transform: scale(1.18); transform-origin: 0 0; }
+      #phoneWrap { position: absolute; left: 0; top: 0; width: 480px; height: 980px; transform-origin: 50% 100%; }
+      #phone {
+        position: absolute; inset: 0; border-radius: 70px; background: #0a0f1c; padding: 14px;
+        box-shadow: 0 50px 120px rgba(0,0,0,0.55), 0 0 0 2px #26324d, inset 0 0 0 2px rgba(255,255,255,0.06);
+      }
+      #screen {
+        position: relative; width: 452px; height: 952px; border-radius: 56px; overflow: hidden;
+        background: #f9fafb; color: var(--ink);
+      }
+      #statusbar {
+        position: absolute; left: 0; top: 0; width: 452px; height: 48px; background: #fff; z-index: 30;
+      }
+      #sbTime { position: absolute; left: 44px; top: 14px; font-size: 17px; font-weight: 700; color: #000; }
+      #island { position: absolute; left: 167px; top: 10px; width: 118px; height: 32px; border-radius: 16px; background: #000; }
+      #sbIcons { position: absolute; right: 34px; top: 16px; width: 76px; height: 16px; }
+      #screens { position: absolute; left: 0; top: 48px; width: 452px; height: 904px; }
+      .scr { position: absolute; left: 0; top: 0; width: 452px; height: 904px; overflow: hidden; background: #f9fafb; opacity: 0; visibility: hidden; }
+      #scrDash { opacity: 1; visibility: visible; }
+      .apphdr {
+        position: absolute; left: 0; top: 0; width: 452px; height: 58px; z-index: 5;
+        background: #fff; border-bottom: 1px solid var(--line);
+        box-shadow: 0 2px 6px rgba(15,23,42,0.05);
+        display: flex; align-items: center; padding: 0 16px;
+      }
+      .hdr-menu { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; color: #374151; }
+      .hdr-title { margin-left: 8px; font-size: 19px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; white-space: nowrap; }
+      .hdr-right { position: absolute; right: 16px; top: 9px; width: 182px; height: 40px; display: flex; gap: 6px; align-items: center; }
+      .hdr-btn { width: 40px; height: 40px; display: flex; align-items: center; justify-content: center; color: #4b5563; position: relative; }
+      .hdr-btn .dot { position: absolute; right: 8px; top: 7px; width: 8px; height: 8px; border-radius: 50%; background: #ef4444; border: 1.5px solid #fff; }
+      .avatar { width: 38px; height: 38px; margin-left: 3px; border-radius: 50%; background: #2563eb; color: #fff; font-size: 14px; font-weight: 700; display: flex; align-items: center; justify-content: center; border: 1px solid #e5e7eb; }
+      .vp { position: absolute; left: 0; top: 58px; width: 452px; height: 766px; overflow: hidden; }
+      .scroll { position: absolute; left: 0; top: 0; width: 452px; padding: 18px 18px 160px; }
+      .ic { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
+      .ic.sm { width: 18px; height: 18px; }
+      .ic.xs { width: 15px; height: 15px; }
+
+      /* shared card look */
+      .card { position: relative; background: #fff; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 1px 2px rgba(15,23,42,0.05); }
+      .icirc { width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; flex: 0 0 38px; }
+      .card-h { display: flex; align-items: center; gap: 12px; height: 38px; }
+      .card-h h3 { margin: 0; font-size: 21px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }
+      .card-h h4 { margin: 0; font-size: 17px; font-weight: 700; color: var(--ink); }
+
+      /* ── Dashboard ── */
+      .duty { height: 434px; padding: 18px; margin-bottom: 18px; }
+      .duty-shift { margin-top: 12px; height: 24px; font-size: 19px; font-weight: 700; color: #2563eb; }
+      .daycard { margin-top: 18px; height: 136px; border-radius: 14px; padding: 16px; }
+      .daycard + .daycard { margin-top: 12px; }
+      .daycard.today { background: #f3e8ff; color: #6b21a8; }
+      .daycard.tomorrow { background: #dbeafe; color: #1e40af; }
+      .dc-k { font-size: 13px; font-weight: 700; letter-spacing: 0.04em; height: 16px; line-height: 16px; }
+      .dc-d { font-size: 15px; height: 20px; line-height: 20px; margin-top: 4px; margin-bottom: 12px; }
+      .today .dc-k, .today .dc-d { color: #7e22ce; }
+      .tomorrow .dc-k, .tomorrow .dc-d { color: #1d4ed8; }
+      .dc-l { font-size: 16px; font-weight: 700; height: 22px; line-height: 22px; }
+      .dc-l + .dc-l { margin-top: 4px; font-weight: 400; }
+      .quick { height: 312px; padding: 18px; margin-bottom: 18px; }
+      .qgrid { margin-top: 18px; display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 104px; gap: 12px; }
+      .tile { position: relative; border: 1px solid var(--line); border-radius: 14px; padding: 13px 14px; background: #fff; }
+      .tile-t { font-size: 16px; font-weight: 700; color: var(--ink); line-height: 20px; width: 128px; }
+      .tile-s { margin-top: 3px; font-size: 12px; line-height: 15px; color: #6b7280; width: 132px; }
+      .tile-i { position: absolute; right: 12px; top: 12px; width: 30px; height: 30px; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+      .tile-v { position: absolute; left: 14px; bottom: 10px; font-size: 26px; font-weight: 700; color: var(--ink); line-height: 30px; }
+      .tile-n { position: absolute; left: 14px; bottom: 12px; font-size: 12px; color: #6b7280; line-height: 15px; }
+      .upcoming { height: 370px; padding: 18px; }
+      .up-row { height: 56px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f3f4f6; }
+      .up-row:last-child { border-bottom: 0; }
+      .up-d { font-size: 15px; font-weight: 700; color: var(--ink); line-height: 19px; }
+      .up-s { font-size: 14px; color: #4b5563; line-height: 18px; }
+      .badge { width: 66px; height: 28px; border-radius: 6px; font-size: 13px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+      .b-m { background: #fef9c3; color: #a16207; } .b-a { background: #ffedd5; color: #c2410c; }
+      .b-n { background: #dbeafe; color: #1d4ed8; } .b-no { background: #e0e7ff; color: #4338ca; }
+      .b-co { background: #ccfbf1; color: #0f766e; }
+
+      /* highlight rings (content coordinates, scroll with the page) */
+      .hl {
+        position: absolute; border: 3px solid var(--sky); border-radius: 18px; opacity: 0;
+        box-shadow: 0 0 0 6px rgba(56,189,248,0.22), 0 0 30px rgba(56,189,248,0.35);
+        z-index: 4;
+      }
+
+      /* ── Schedule (glimpse) ── */
+      .pg-h1 { margin: 0; font-size: 27px; font-weight: 700; color: var(--ink); letter-spacing: -0.01em; }
+      .pg-sub { margin-top: 4px; font-size: 14px; color: #4b5563; }
+      .todaysduty { margin-top: 18px; height: 78px; border-radius: 10px; border: 1px solid #e2e8f0; background: #f8fafc; padding: 12px 14px; position: relative; }
+      .td-k { font-size: 14px; font-weight: 700; color: var(--ink); }
+      .td-d { margin-top: 6px; font-size: 13.5px; color: #475569; }
+      .td-b { position: absolute; right: 14px; top: 14px; height: 28px; padding: 0 12px; border-radius: 6px; font-size: 13px; font-weight: 700; display: flex; align-items: center; background: #fef9c3; color: #a16207; }
+      .calcard { margin-top: 18px; height: 440px; padding: 16px; }
+      .cal-top { display: flex; justify-content: space-between; align-items: center; height: 28px; }
+      .cal-top b { font-size: 16px; color: var(--ink); }
+      .cal-top span { font-size: 14px; font-weight: 700; color: var(--ink); }
+      .calgrid { margin-top: 14px; display: grid; grid-template-columns: repeat(7, 1fr); gap: 5px; }
+      .cg-h { font-size: 11px; font-weight: 700; color: #64748b; text-align: center; height: 18px; }
+      .cg-c { height: 56px; border-radius: 8px; background: #f8fafc; border: 1px solid #eef2f7; padding: 4px; position: relative; }
+      .cg-c i { font-style: normal; font-size: 11px; color: #475569; font-weight: 700; }
+      .cg-c em { position: absolute; left: 4px; right: 4px; bottom: 4px; height: 20px; border-radius: 5px; font-style: normal; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+      .cg-c.now { border: 2px solid #2563eb; }
+
+      /* ── BA Test (glimpse) ── */
+      .ba-card { height: 380px; padding: 16px; margin-top: 16px; }
+      .ba-sec { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; color: #64748b; margin: 6px 0 8px; }
+      .ba-row { height: 50px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid #f1f5f9; }
+      .ba-row b { font-size: 15px; color: var(--ink); } .ba-row span { font-size: 13px; color: #475569; }
+      .ba-tag { height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12px; font-weight: 700; display: flex; align-items: center; }
+
+      /* ── Shift roster ── */
+      .ctl { height: 185px; padding: 12px; margin-bottom: 12px; }
+      .strip-row { position: relative; height: 58px; }
+      .navbtn { position: absolute; top: 12px; width: 34px; height: 34px; border-radius: 8px; border: 1px solid #d8dee8; display: flex; align-items: center; justify-content: center; color: #334155; background: #fff; }
+      .strip { position: absolute; left: 40px; top: 0; width: 312px; height: 58px; }
+      #daySel { position: absolute; left: 0; top: 0; width: 41.14px; height: 58px; border-radius: 8px; background: var(--primary); box-shadow: 0 2px 6px rgba(23,74,176,0.3); }
+      .day { position: absolute; top: 0; width: 41.14px; height: 58px; border-radius: 8px; border: 1px solid rgba(203,213,225,0.8); text-align: center; }
+      .day.is-today { border-color: rgba(23,74,176,0.6); background: rgba(23,74,176,0.05); }
+      .day .dw { display: block; margin-top: 6px; font-size: 10.5px; font-weight: 700; letter-spacing: 0.06em; color: #56657c; line-height: 13px; }
+      .day .dn { display: block; margin-top: 2px; font-size: 17px; font-weight: 700; color: #0f172a; line-height: 20px; }
+      .day .dm { display: block; margin-top: 1px; font-size: 10.5px; color: #56657c; line-height: 13px; }
+      #d3 .dw, #d3 .dm { color: rgba(255,255,255,0.9); } #d3 .dn { color: #fff; }
+      .todaydot { position: absolute; right: 4px; top: 4px; width: 5px; height: 5px; border-radius: 50%; background: #fff; }
+      .ctl-2 { margin-top: 10px; border-top: 1px solid #e2e8f0; padding-top: 10px; }
+      .search { height: 38px; border: 1px solid #e2e8f0; border-radius: 8px; display: flex; align-items: center; gap: 8px; padding: 0 10px; color: #64748b; font-size: 14px; }
+      .ctl-3 { margin-top: 8px; height: 36px; position: relative; }
+      .calbtn { position: absolute; left: 0; top: 0; width: 150px; height: 36px; border-radius: 8px; border: 1px solid #d8dee8; background: #fff; display: flex; align-items: center; gap: 7px; padding: 0 10px; font-size: 13.5px; font-weight: 700; color: #0f172a; }
+      .calbtn .cv { position: relative; width: 100px; height: 20px; }
+      .calbtn .cv span { position: absolute; left: 0; top: 0; line-height: 20px; white-space: nowrap; }
+      #todayBtn { position: absolute; left: 158px; top: 0; width: 64px; height: 36px; border-radius: 8px; background: #64748b; color: #fff; border: 1px solid #64748b; font-size: 13.5px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+      .toggle { position: absolute; right: 0; top: 0; width: 78px; height: 36px; border: 1px solid #d8dee8; border-radius: 9px; display: flex; padding: 2px; gap: 2px; background: #fff; }
+      .toggle div { flex: 1; border-radius: 7px; display: flex; align-items: center; justify-content: center; color: #475569; }
+      .toggle .on { background: #f1f5f9; color: #0f172a; }
+      .shifts { position: relative; height: 56px; margin-bottom: 12px; }
+      .sbtn { position: absolute; top: 0; width: 134.67px; height: 56px; border-radius: 9px; border: 1px solid rgba(203,213,225,0.8); background: rgba(255,255,255,0.6); text-align: center; }
+      .sbtn .sn { display: block; margin-top: 7px; font-size: 15px; font-weight: 700; color: #0f172a; line-height: 18px; }
+      .sbtn .st { position: relative; display: block; margin: 4px auto 0; width: 70px; height: 20px; border-radius: 5px; background: #f1f5f9; color: #475569; font-size: 12px; font-weight: 700; line-height: 20px; }
+      .sbtn .st span { position: absolute; left: 0; right: 0; top: 0; }
+      #shiftSel { position: absolute; left: 0; top: 0; width: 134.67px; height: 56px; border-radius: 9px; border: 2px solid var(--primary); background: rgba(23,74,176,0.05); box-shadow: 0 0 0 3px rgba(23,74,176,0.18); }
+      .panel { height: 352px; overflow: hidden; }
+      .pv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; opacity: 0; }
+      .pv.first { opacity: 1; }
+      .pv-h { height: 64px; padding: 0 14px; background: rgba(23,74,176,0.05); border-bottom: 1px solid rgba(23,74,176,0.2); display: flex; align-items: center; justify-content: space-between; }
+      .pv-l { display: flex; align-items: center; gap: 10px; }
+      .pv-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--primary); }
+      .pv-n { font-size: 17px; font-weight: 700; color: #0f172a; line-height: 21px; }
+      .pv-w { font-size: 13px; color: #52627a; line-height: 17px; }
+      .pv-r { text-align: right; }
+      .pv-k { font-size: 10.5px; letter-spacing: 0.08em; color: #52627a; line-height: 13px; }
+      .pv-t { margin-top: 2px; font-size: 17px; font-weight: 700; color: #0f172a; background: rgba(23,74,176,0.1); border-radius: 6px; padding: 1px 8px; line-height: 22px; }
+      .pv-b { padding: 10px; }
+      .pv-c { height: 20px; margin-bottom: 8px; padding-left: 8px; font-size: 12px; font-weight: 700; letter-spacing: 0.06em; color: #64748b; display: flex; align-items: center; gap: 6px; }
+      .rg { width: 396px; border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
+      .rg-h, .rg-r { display: grid; grid-template-columns: 78px 159px 159px; }
+      .rg-h { height: 30px; background: #f1f5f9; font-size: 11.5px; font-weight: 700; color: #475569; letter-spacing: 0.04em; }
+      .rg-h div, .rg-r div { display: flex; align-items: center; padding: 0 8px; }
+      .rg-r { height: 42px; border-top: 1px solid #eef2f7; font-size: 14px; color: #0f172a; }
+      .rg-r .u { font-weight: 700; font-size: 12.5px; color: #334155; background: #fbfcfe; border-right: 1px solid #eef2f7; }
+      .rg-r .me span { background: rgba(23,74,176,0.1); box-shadow: 0 0 0 1.5px var(--primary); color: var(--primary); font-weight: 700; border-radius: 5px; padding: 3px 6px; }
+
+      /* ── Settings ── */
+      .sethero { position: relative; height: 512px; border-radius: 26px; padding: 20px; margin-bottom: 24px; overflow: hidden;
+        background: radial-gradient(circle at 12% 0%, rgba(56,189,248,0.2), transparent 40%), linear-gradient(135deg, #0b1934 0%, #122849 42%, #0f172a 100%); color: #fff; }
+      .set-logo { width: 64px; height: 64px; border-radius: 20px; border: 1px solid rgba(255,255,255,0.15); background: rgba(2,6,23,0.3); display: flex; align-items: center; justify-content: center; }
+      .set-logo img { width: 44px; height: 44px; border-radius: 10px; }
+      .set-badges { margin-top: 14px; height: 26px; display: flex; gap: 8px; }
+      .set-badges span { height: 26px; padding: 0 12px; border-radius: 13px; font-size: 12px; font-weight: 700; display: flex; align-items: center; }
+      .set-h1 { margin: 14px 0 0; height: 50px; font-size: 44px; font-weight: 700; letter-spacing: -0.025em; line-height: 50px; }
+      .set-metrics { margin-top: 18px; display: grid; grid-auto-rows: 64px; gap: 10px; }
+      .set-metric { border-radius: 16px; border: 1px solid rgba(255,255,255,0.12); background: rgba(255,255,255,0.08); padding: 10px 14px; }
+      .set-metric .k { font-size: 11px; font-weight: 700; letter-spacing: 0.2em; color: #cbd5e1; line-height: 14px; }
+      .set-metric .v { margin-top: 8px; font-size: 15px; font-weight: 700; line-height: 18px; }
+      .guide { height: 404px; padding: 18px; margin-bottom: 24px; border-radius: 24px; }
+      .guide h4 { margin: 0; font-size: 17px; font-weight: 700; line-height: 22px; }
+      .glinks { margin-top: 14px; display: grid; grid-auto-rows: 48px; gap: 8px; }
+      .glink { border-radius: 16px; border: 1px solid #e2e8f0; background: #f8fafc; padding: 0 16px; display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 700; color: #0f172a; }
+      .glink svg { color: #94a3b8; }
+      .pwsec { position: relative; height: 724px; padding: 18px; border-radius: 24px; background: #fff; border: 1px solid #e2e8f0; box-shadow: 0 18px 60px rgba(15,23,42,0.06); }
+      .pw-h { height: 80px; border-bottom: 1px solid #e2e8f0; margin-bottom: 16px; }
+      .pw-eb { font-size: 12px; font-weight: 700; letter-spacing: 0.3em; color: #0369a1; line-height: 16px; }
+      .pw-t { margin-top: 6px; font-size: 22px; font-weight: 700; color: #020617; letter-spacing: -0.01em; line-height: 30px; }
+      .pw-info { height: 116px; border-radius: 16px; border: 1px solid #e2e8f0; background: #f8fafc; padding: 14px 16px; font-size: 15px; line-height: 22px; color: #334155; margin-bottom: 16px; }
+      .pwcard { position: relative; height: 476px; }
+      .pwc-h { height: 106px; padding: 18px; }
+      .pwc-t { display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 700; color: var(--ink); line-height: 24px; }
+      .pwc-d { margin-top: 6px; font-size: 14px; line-height: 20px; color: #64748b; }
+      .pwc-b { position: relative; padding: 0 18px 18px; }
+      #pwAlert { position: absolute; left: 18px; right: 18px; top: 0; height: 64px; border-radius: 8px; border: 1px solid #10b981; background: #ecfdf5; color: #047857; display: flex; gap: 10px; padding: 11px 12px; font-size: 14.5px; line-height: 20px; opacity: 0; }
+      #pwMove { position: relative; }
+      .how { height: 190px; border-radius: 16px; border: 1px solid #e2e8f0; background: #fff; padding: 14px; }
+      .how-t { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 700; color: var(--ink); height: 20px; }
+      .how ul { margin: 12px 0 0; padding: 0; list-style: none; }
+      .how li { font-size: 14px; line-height: 19px; color: #64748b; margin-bottom: 8px; }
+      #pwBtn { position: relative; margin-top: 20px; height: 44px; border-radius: 8px; background: var(--primary); color: #fff; font-size: 15.5px; font-weight: 700; }
+      #pwBtn span { position: absolute; left: 0; right: 0; top: 0; height: 44px; display: flex; align-items: center; justify-content: center; gap: 8px; }
+      .spin { width: 16px; height: 16px; border-radius: 50%; border: 2.5px solid rgba(255,255,255,0.35); border-top-color: #fff; }
+
+      /* ── Toast ── */
+      #toast { position: absolute; left: 16px; top: 58px; width: 420px; height: 88px; z-index: 28; background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; box-shadow: 0 12px 30px rgba(15,23,42,0.18); padding: 16px 18px; opacity: 0; }
+      #toast b { display: block; font-size: 15.5px; color: var(--ink); line-height: 20px; }
+      #toast span { display: block; margin-top: 4px; font-size: 13.5px; color: #4b5563; line-height: 19px; }
+
+      /* ── Leave summary ── */
+      .lv-top { height: 128px; margin-bottom: 22px; }
+      .lv-h1 { margin: 0; height: 32px; font-size: 27px; font-weight: 900; letter-spacing: -0.02em; line-height: 32px; color: var(--ink); }
+      .lv-sub { margin-top: 4px; height: 40px; font-size: 14px; line-height: 20px; color: #64748b; }
+      .lv-row { margin-top: 12px; height: 40px; display: flex; gap: 12px; align-items: center; }
+      .sel { width: 130px; height: 40px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 14.5px; color: var(--ink); }
+      .btnp { height: 38px; padding: 0 16px; border-radius: 8px; background: var(--primary); color: #fff; font-size: 14.5px; font-weight: 700; display: flex; align-items: center; }
+      .lv-av { height: 24px; margin-bottom: 22px; font-size: 18px; font-weight: 700; color: var(--ink); line-height: 24px; }
+      .tiles { display: grid; grid-template-columns: 1fr 1fr; grid-auto-rows: 95px; gap: 10px; margin-bottom: 22px; }
+      .bt { border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; box-shadow: 0 1px 2px rgba(15,23,42,0.05); padding: 12px 14px; }
+      .bt-l { font-size: 13px; font-weight: 700; color: #334155; line-height: 16px; height: 16px; }
+      .bt-v { margin-top: 8px; height: 32px; line-height: 32px; }
+      .bt-v b { font-size: 30px; font-weight: 900; color: #0f172a; letter-spacing: -0.02em; }
+      .bt-v span { margin-left: 5px; font-size: 12.5px; color: #64748b; }
+      .bar { margin-top: 8px; height: 7px; border-radius: 4px; background: #e2e8f0; display: flex; gap: 1px; overflow: hidden; }
+      .bar div { height: 7px; }
+      .rail { height: 64px; margin-bottom: 22px; border-left: 4px solid #f59e0b; background: #fffbeb; display: flex; align-items: center; gap: 10px; padding: 0 12px; }
+      .rail p { margin: 0; flex: 1; font-size: 14.5px; line-height: 20px; color: #78350f; }
+      .rail p b { font-weight: 700; }
+      .rail .view { font-size: 14px; font-weight: 700; color: #78350f; border-bottom: 1.5px solid rgba(180,83,9,0.6); }
+      .ledger { height: 462px; overflow: hidden; }
+      .lg-h { height: 58px; padding: 0 16px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; }
+      .lg-h b { font-size: 19px; font-weight: 700; color: var(--ink); }
+      .seg { height: 36px; padding: 3px; border-radius: 8px; border: 1px solid #e2e8f0; background: #f8fafc; display: flex; gap: 2px; }
+      .seg span { padding: 0 12px; border-radius: 6px; font-size: 13.5px; font-weight: 700; color: #475569; display: flex; align-items: center; }
+      .seg .on { background: #fff; color: #0f172a; box-shadow: 0 1px 2px rgba(15,23,42,0.1); }
+      .lg-s { height: 44px; padding: 0 16px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; gap: 18px; }
+      .lg-s div { display: flex; align-items: baseline; gap: 5px; }
+      .lg-s b { font-size: 17px; font-weight: 700; color: #0f172a; }
+      .lg-s span { font-size: 12.5px; color: #64748b; }
+      .lg-r { height: 120px; padding: 12px 16px; border-bottom: 1px solid #e2e8f0; position: relative; }
+      .lg-d { font-size: 16px; font-weight: 700; color: #0f172a; line-height: 20px; }
+      .lg-m { margin-top: 6px; height: 24px; display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: #475569; }
+      .src { height: 22px; padding: 0 7px; border-radius: 5px; font-size: 11.5px; font-weight: 700; display: flex; align-items: center; }
+      .src-ope { background: #fffbeb; color: #92400e; box-shadow: inset 0 0 0 1px rgba(217,119,6,0.25); }
+      .src-co { background: #f0fdfa; color: #0f766e; box-shadow: inset 0 0 0 1px rgba(13,148,136,0.25); }
+      .lg-st { position: absolute; right: 16px; top: 13px; display: flex; align-items: center; gap: 6px; font-size: 13.5px; font-weight: 700; }
+      .lg-st i { width: 8px; height: 8px; border-radius: 50%; display: block; }
+      .lg-dl { margin-top: 10px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+      .lg-dl dt { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; color: #64748b; line-height: 14px; }
+      .lg-dl dd { margin: 2px 0 0; font-size: 13.5px; color: #1e293b; line-height: 18px; }
+
+      /* ── License status ── */
+      .lichero { position: relative; height: 702px; border-radius: 22px; padding: 16px; margin-bottom: 18px; overflow: hidden; color: #fff;
+        background: radial-gradient(circle at 0% 0%, rgba(255,255,255,0.16), transparent 32%), linear-gradient(135deg, #0f172a 0%, #1d4ed8 48%, #0f766e 100%); }
+      .lh-t { display: flex; align-items: center; gap: 10px; height: 34px; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+      .lh-d { margin-top: 8px; height: 40px; font-size: 14px; line-height: 20px; color: rgba(255,255,255,0.86); }
+      .lh-m { margin-top: 16px; display: grid; grid-auto-rows: 84px; gap: 10px; }
+      .mc { border-radius: 14px; border: 1px solid rgba(255,255,255,0.2); background: rgba(255,255,255,0.1); padding: 12px 14px; }
+      .mc .k { font-size: 11px; letter-spacing: 0.16em; color: rgba(255,255,255,0.86); line-height: 14px; }
+      .mc .v { margin-top: 6px; font-size: 18px; font-weight: 700; line-height: 22px; }
+      .mc .h { margin-top: 2px; font-size: 12.5px; color: rgba(255,255,255,0.86); line-height: 16px; }
+      .ready { margin-top: 16px; height: 190px; border-radius: 18px; border: 1px solid rgba(255,255,255,0.2); background: rgba(15,23,42,0.28); padding: 16px; position: relative; }
+      .rd-k { font-size: 11px; letter-spacing: 0.16em; color: rgba(255,255,255,0.86); line-height: 14px; }
+      .rd-v { margin-top: 6px; font-size: 24px; font-weight: 700; line-height: 30px; }
+      .rd-pill { position: absolute; right: 16px; top: 22px; height: 28px; padding: 0 12px; border-radius: 14px; background: #b45309; color: #fff; font-size: 12.5px; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+      .rd-s { margin-top: 10px; font-size: 14px; color: rgba(255,255,255,0.9); line-height: 20px; }
+      .rd-g { margin-top: 14px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+      .rd-g div { height: 58px; border-radius: 12px; background: rgba(0,0,0,0.25); padding: 9px 12px; }
+      .rd-g i { display: block; font-style: normal; font-size: 10.5px; letter-spacing: 0.14em; color: rgba(255,255,255,0.86); line-height: 13px; }
+      .rd-g b { display: block; margin-top: 6px; font-size: 19px; line-height: 22px; }
+      .rd-g b.sm { font-size: 13px; }
+      .wl-t { height: 26px; display: flex; align-items: center; gap: 8px; font-size: 18px; font-weight: 700; color: var(--ink); margin-bottom: 10px; }
+      .wl-t svg { color: #0369a1; }
+      .wl { display: grid; grid-auto-rows: 106px; gap: 12px; margin-bottom: 18px; }
+      .wi { border-radius: 16px; border: 1px solid #e2e8f0; background: #fff; padding: 12px 14px; position: relative; box-shadow: 0 1px 3px rgba(15,23,42,0.06); }
+      .wi-l { font-size: 14.5px; font-weight: 700; color: #0f172a; line-height: 18px; }
+      .wi-s { margin-top: 4px; width: 280px; font-size: 12px; color: #64748b; line-height: 16px; height: 32px; }
+      .wi-f { margin-top: 12px; display: flex; justify-content: space-between; font-size: 12px; color: #64748b; line-height: 16px; }
+      .hb { position: absolute; right: 14px; top: 12px; height: 24px; padding: 0 9px; border-radius: 12px; font-size: 12px; font-weight: 700; display: flex; align-items: center; border: 1px solid; }
+      .hb-ok { background: #ecfdf5; color: #047857; border-color: #a7f3d0; }
+      .hb-warn { background: #fffbeb; color: #b45309; border-color: #fde68a; }
+
+      /* ─── Bottom nav (port of src/components/shell/bottom-nav.module.css) ─── */
+      #nav { position: absolute; left: 14px; bottom: 12px; width: 424px; height: 68px; z-index: 25; }
+      .navBar { position: relative; width: 100%; height: 100%; overflow: hidden; border-radius: 18px 18px 26px 26px; display: flex;
+        box-shadow: 0 16px 36px -4px rgba(18,30,24,0.12), 0 4px 12px -2px rgba(0,0,0,0.06); }
+      #navPlain { position: absolute; left: 0; right: 0; top: 18px; bottom: 0; background: #fff; opacity: 0; }
+      #navTrack { position: absolute; top: 0; left: 0; width: 25%; height: 100%; z-index: 1; }
+      .cutout { position: absolute; top: 0; left: calc((100% - 54px) / 2); width: 54px; height: 54px; border-radius: 50%; z-index: 3;
+        box-shadow: 27px 27px 0 0 #fff, -27px 27px 0 0 #fff, 0 54px 0 0 #fff; }
+      .cutout::before, .cutout::after { content: ""; position: absolute; width: 800%; height: 52px; top: 18px; background: #fff; }
+      .cutout::before { right: 100%; border-top-right-radius: 14px; }
+      .cutout::after { left: 100%; border-top-left-radius: 14px; }
+      .ndot { position: absolute; top: 4px; left: calc((100% - 46px) / 2); width: 46px; height: 46px; border-radius: 50%; background: #fff; z-index: 2;
+        box-shadow: 0 10px 24px -2px rgba(27,102,68,0.28), 0 4px 10px rgba(0,0,0,0.1), inset 0 1.5px 1px rgba(255,255,255,0.9); }
+      .navList { position: relative; display: flex; width: 100%; height: 100%; z-index: 5; }
+      .ni { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; padding-bottom: 7px; color: #64748b; }
+      .iconSlot { width: 28px; height: 28px; margin-bottom: 2px; display: flex; align-items: center; justify-content: center; color: #64748b; }
+      .iconSlot svg { width: 22px; height: 22px; display: block; }
+      .lbl { display: block; font-size: 10.5px; font-weight: 700; line-height: 12px; height: 12px; white-space: nowrap; color: #64748b; letter-spacing: -0.015em; }
+
+      /* ─── Tap indicator ─── */
+      #tapDot, #tapRing { position: absolute; left: 0; top: 0; width: 58px; height: 58px; border-radius: 50%; z-index: 40; opacity: 0; }
+      #tapDot { background: rgba(255,255,255,0.55); border: 2.5px solid rgba(23,74,176,0.55); box-shadow: 0 4px 16px rgba(15,23,42,0.35); }
+      #tapRing { border: 3px solid var(--sky); }
+    </style>
+  </head>
+  <body>
+    <div id="root" data-composition-id="main" data-start="0" data-width="1080" data-height="1920" data-duration="47">
+      <!-- ═══ Background ═══ -->
+      <div id="bg" class="clip" data-start="0" data-duration="47" data-track-index="0" data-layout-ignore>
+        <div id="bgFill"></div>
+        <div id="glow3"></div>
+        <div id="glow2"></div>
+        <div id="glow"></div>
+        <div class="ring" style="left:170px;top:948px;width:740px;height:740px"></div>
+        <div class="ring" style="left:40px;top:818px;width:1000px;height:1000px"></div>
+        <div class="ring" style="left:-90px;top:688px;width:1260px;height:1260px"></div>
+        <div class="ring" style="left:-220px;top:558px;width:1520px;height:1520px"></div>
+        <div id="sweepWrap"><div id="sweep"></div></div>
+        <div id="blip"></div>
+      </div>
+
+      <!-- ═══ Stage ═══ -->
+      <div id="stage" class="clip" data-start="0" data-duration="47" data-track-index="1">
+        <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+          <defs>
+            <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" /></symbol>
+            <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" /><circle cx="12" cy="12" r="3" /></symbol>
+            <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></symbol>
+            <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></symbol>
+            <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6l4 2" /></symbol>
+            <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8" /></symbol>
+            <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /></symbol>
+            <symbol id="i-palm" viewBox="0 0 24 24"><path d="M13 8c0-2.76-2.46-5-5.5-5S2 5.24 2 8h2l1-1 1 1h4" /><path d="M13 7.14A5.82 5.82 0 0 1 16.5 6c3.04 0 5.5 2.24 5.5 5h-3l-1-1-1 1h-3" /><path d="M5.89 9.71c-2.15 2.15-2.3 5.47-.35 7.43l4.24-4.25.7-.7.71-.71 2.12-2.12c-1.95-1.96-5.27-1.8-7.42.35" /><path d="M11 15.5c.5 2.5-.17 4.5-1 6.5h4c2-5.5-.5-12-1-14" /></symbol>
+            <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01" /></symbol>
+            <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75" /></symbol>
+            <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8" /><path d="m21 21-4.3-4.3" /></symbol>
+            <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6" /></symbol>
+            <symbol id="i-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6" /></symbol>
+            <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+            <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /></symbol>
+            <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 12h.01M3 18h.01M3 6h.01M8 12h13M8 18h13M8 6h13" /></symbol>
+            <symbol id="i-key" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /><circle cx="16.5" cy="7.5" r=".5" /></symbol>
+            <symbol id="i-mail" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2" /><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" /></symbol>
+            <symbol id="i-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></symbol>
+            <symbol id="i-tick" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5" /></symbol>
+            <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" /><path d="M12 9v4M12 17h.01" /></symbol>
+            <symbol id="i-clock3" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /><path d="M12 6v6h4.5" /></symbol>
+            <!-- bottom-nav glyphs, verbatim from src/components/shell/nav-icons.tsx -->
+            <symbol id="n-dash" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" fill-rule="evenodd" clip-rule="evenodd" d="M12 2.2a2.4 2.4 0 0 0-1.65.65L2.9 9.85A2.6 2.6 0 0 0 2 11.75V19a3 3 0 0 0 3 3h14a3 3 0 0 0 3-3v-7.25a2.6 2.6 0 0 0-.9-1.9L13.65 2.85A2.4 2.4 0 0 0 12 2.2Zm-2.5 19.8V15.2a2.5 2.5 0 0 1 5 0V22h-5Z" /></symbol>
+            <symbol id="n-sched" viewBox="0 0 24 24"><path d="M4 8.5V19a2.5 2.5 0 0 0 2.5 2.5h5.5" /><path d="M4 8.5h16V11" /><path d="M6.5 4.5H17.5A2.5 2.5 0 0 1 20 7v1.5" /><path d="M4 7a2.5 2.5 0 0 1 2.5-2.5" /><path d="M7 2.5v3M12 2.5v3M17 2.5v3" /><circle cx="8" cy="12.5" r="0.8" fill="currentColor" stroke="none" /><circle cx="12" cy="12.5" r="0.8" fill="currentColor" stroke="none" /><circle cx="8" cy="16.5" r="0.8" fill="currentColor" stroke="none" /><circle cx="17.5" cy="17.5" r="4.5" fill="#ffffff" /><path d="M17.5 15v2.5h2" /></symbol>
+            <symbol id="n-roster" viewBox="0 0 24 24"><path d="M12 21.5H6.5A2.5 2.5 0 0 1 4 19V5a2.5 2.5 0 0 1 2.5-2.5h11A2.5 2.5 0 0 1 20 5v6" /><path d="M4 8h16" /><path d="M9.5 8v13.5" /><path d="M4 13h8" /><circle cx="17.5" cy="17.5" r="4.5" fill="#ffffff" /><circle cx="17.5" cy="16.4" r="1.3" stroke-width="1.8" /><path d="M15.3 20.2a2.6 2.6 0 0 1 4.4 0" stroke-width="1.8" /></symbol>
+            <symbol id="n-ba" viewBox="0 0 24 24"><path d="M9 6.5V3.8A1.3 1.3 0 0 1 10.3 2.5h1.4A1.3 1.3 0 0 1 13 3.8v2.7" /><rect x="5" y="6.5" width="12" height="15" rx="3" /><rect x="8" y="9.5" width="6" height="4" rx="1" /><circle cx="11" cy="17.5" r="0.9" fill="currentColor" stroke="none" /><path d="M19.5 9.5c1 .8 1 2.2 0 3" /><path d="M21.5 8c1.8 1.6 1.8 4.4 0 6" /></symbol>
+          </defs>
+        </svg>
+
+        <!-- Brand mark (the intro logo flies here) -->
+        <img id="brandLogo" src="assets/img/logo.png" alt="Atcora" />
+        <div id="brandWords"><div class="bw-name">Atcora</div><div class="bw-sub">EMPLOYEE GUIDE</div></div>
+
+        <!-- ─── Instruction panels ─── -->
+        <div class="chapter intro" id="ch0">
+          <h1 class="title">Your duty day, in your pocket.</h1>
+          <p class="sub">Employee guide · <b>6 quick steps</b></p>
+        </div>
+
+        <div class="chapter" id="ch1">
+          <div class="eyebrow">STEP 1 / 6 · HOME</div>
+          <h2 class="title">Your home screen</h2>
+          <div class="divider"></div>
+          <div class="steps">
+            <div class="step" id="c1s1"><div class="marker">1</div><p class="txt"><span class="ui">Duty Overview</span> today &amp; tomorrow at a glance</p></div>
+            <div class="step" id="c1s2"><div class="marker">2</div><p class="txt"><span class="ui">Quick Actions</span> Leave, License, Comp Off, Holidays</p></div>
+            <div class="step" id="c1s3"><div class="marker">3</div><p class="txt">Scroll down for your <span class="ui">Upcoming Schedule</span></p></div>
+          </div>
+        </div>
+
+        <div class="chapter" id="ch2">
+          <div class="eyebrow">STEP 2 / 6 · NAVIGATION</div>
+          <h2 class="title">Bottom navigation</h2>
+          <div class="divider"></div>
+          <div class="steps">
+            <div class="step" id="c2s1"><div class="marker">1</div><p class="txt"><span class="w" id="w0">Dashboard</span> · <span class="w" id="w1">Schedule</span> · <span class="w" id="w2">Shift Roster</span> · <span class="w" id="w3">BA Test</span></p></div>
+            <div class="step" id="c2s2"><div class="marker">2</div><p class="txt">Always at the bottom, one tap from any page</p></div>
+          </div>
+        </div>
+
+        <div class="chapter" id="ch3">
+          <div class="eyebrow">STEP 3 / 6 · SETTINGS</div>
+          <h2 class="title">Change your password</h2>
+          <div class="divider"></div>
+          <div class="steps">
+            <div class="step" id="c3s1"><div class="marker">1</div><p class="txt">Tap <span class="ui"><svg class="ic"><use href="#i-gear" /></svg></span> Settings, top right</p></div>
+            <div class="step" id="c3s2"><div class="marker">2</div><p class="txt">Tap <span class="ui">Send Confirmation Email</span></p></div>
+            <div class="step" id="c3s3"><div class="marker">3</div><p class="txt">Open the link in the email and set your new password</p></div>
+          </div>
+        </div>
+
+        <div class="chapter" id="ch4">
+          <div class="eyebrow">STEP 4 / 6 · SHIFT ROSTER</div>
+          <h2 class="title">Change date &amp; shift</h2>
+          <div class="divider"></div>
+          <div class="steps">
+            <div class="step" id="c4s1"><div class="marker">1</div><p class="txt">Tap a day, or <span class="ui">‹ ›</span> for another week</p></div>
+            <div class="step" id="c4s2"><div class="marker">2</div><p class="txt">The <span class="ui"><svg class="ic"><use href="#i-cal" /></svg> date</span> button jumps to any date</p></div>
+            <div class="step" id="c4s3"><div class="marker">3</div><p class="txt">Pick <span class="ui">Morning</span> <span class="ui">Afternoon</span> <span class="ui">Night</span> to see who's on duty</p></div>
+          </div>
+        </div>
+
+        <div class="chapter" id="ch5">
+          <div class="eyebrow">STEP 5 / 6 · LEAVE</div>
+          <h2 class="title">Leave &amp; comp-off balance</h2>
+          <div class="divider"></div>
+          <div class="steps">
+            <div class="step" id="c5s1"><div class="marker">1</div><p class="txt">Tap <span class="ui">Leave Overview</span> in Quick Actions</p></div>
+            <div class="step" id="c5s2"><div class="marker">2</div><p class="txt">The top tiles show every leave balance</p></div>
+            <div class="step" id="c5s3"><div class="marker">3</div><p class="txt"><span class="ui">Comp-Off Balance</span> lists each one with its expiry</p></div>
+          </div>
+        </div>
+
+        <div class="chapter" id="ch6">
+          <div class="eyebrow">STEP 6 / 6 · LICENSE</div>
+          <h2 class="title">License status</h2>
+          <div class="divider"></div>
+          <div class="steps">
+            <div class="step" id="c6s1"><div class="marker">1</div><p class="txt">Tap <span class="ui">License Status</span> in Quick Actions</p></div>
+            <div class="step" id="c6s2"><div class="marker">2</div><p class="txt"><span class="ui">Overall Readiness</span> counts expired &amp; due soon</p></div>
+            <div class="step" id="c6s3"><div class="marker">3</div><p class="txt">Every rating, medical &amp; ELPA with its expiry date</p></div>
+          </div>
+        </div>
+
+        <!-- ─── Chapter rail ─── -->
+        <div id="rail">
+          <div class="chip" id="rc1"><span class="cn"><span class="num">1</span><svg class="ic chk"><use href="#i-tick" /></svg></span>Home</div>
+          <div class="chip" id="rc2"><span class="cn"><span class="num">2</span><svg class="ic chk"><use href="#i-tick" /></svg></span>Navigation</div>
+          <div class="chip" id="rc3"><span class="cn"><span class="num">3</span><svg class="ic chk"><use href="#i-tick" /></svg></span>Password</div>
+          <div class="chip" id="rc4"><span class="cn"><span class="num">4</span><svg class="ic chk"><use href="#i-tick" /></svg></span>Shift Roster</div>
+          <div class="chip" id="rc5"><span class="cn"><span class="num">5</span><svg class="ic chk"><use href="#i-tick" /></svg></span>Leave</div>
+          <div class="chip" id="rc6"><span class="cn"><span class="num">6</span><svg class="ic chk"><use href="#i-tick" /></svg></span>License</div>
+        </div>
+
+        <!-- ─── Outro lockup ─── -->
+        <img id="endLogo" src="assets/img/logo-end.png" alt="Atcora logo" />
+        <p id="endLine"><span class="l1">That's your whole</span><span class="l1">duty day.</span><span class="l2 accent">Sorted.</span></p>
+        <p id="endSub"><b>atcora.in</b> · Built for Kolkata ATCOs</p>
+
+        <!-- ═══ Phone ═══ -->
+        <div id="phoneScale" data-layout-allow-overflow>
+        <div id="phoneWrap" data-layout-allow-overflow>
+          <div id="phone">
+            <div id="screen">
+              <div id="statusbar">
+                <div id="sbTime">07:12</div>
+                <div id="island"></div>
+                <svg id="sbIcons" viewBox="0 0 76 16">
+                  <rect x="0" y="10" width="3.5" height="6" rx="1" fill="#000" /><rect x="5.5" y="7" width="3.5" height="9" rx="1" fill="#000" /><rect x="11" y="4" width="3.5" height="12" rx="1" fill="#000" /><rect x="16.5" y="1" width="3.5" height="15" rx="1" fill="#000" />
+                  <path d="M30 6.5a10 10 0 0 1 14 0M32.5 9.3a6.3 6.3 0 0 1 9 0" stroke="#000" stroke-width="2" fill="none" stroke-linecap="round" /><circle cx="37" cy="13" r="1.8" fill="#000" />
+                  <rect x="50" y="2" width="22" height="12" rx="3.5" stroke="#000" stroke-width="1.4" fill="none" /><rect x="52" y="4" width="16" height="8" rx="2" fill="#000" /><rect x="73.5" y="6" width="2" height="4" rx="1" fill="#000" />
+                </svg>
+              </div>
+
+              <div id="screens">
+                <!-- ════ Dashboard ════ -->
+                <section class="scr" id="scrDash">
+                  <header class="apphdr">
+                    <div class="hdr-menu"><svg class="ic"><use href="#i-menu" /></svg></div>
+                    <div class="hdr-right">
+                      <div class="hdr-btn"><svg class="ic"><use href="#i-gear" /></svg></div>
+                      <div class="hdr-btn"><svg class="ic"><use href="#i-bell" /></svg><span class="dot"></span></div>
+                      <div class="hdr-btn"><svg class="ic"><use href="#i-moon" /></svg></div>
+                      <div class="avatar">AM</div>
+                    </div>
+                  </header>
+                  <div class="vp"><div class="scroll" id="dashScroll">
+                    <div class="hl" id="hlDuty" style="left:12px;top:12px;width:428px;height:446px"></div>
+                    <div class="hl" id="hlQuick" style="left:12px;top:464px;width:428px;height:324px"></div>
+                    <div class="hl" id="hlUp" style="left:12px;top:794px;width:428px;height:382px"></div>
+
+                    <div class="card duty">
+                      <div class="card-h"><div class="icirc" style="background:#dbeafe;color:#2563eb"><svg class="ic sm"><use href="#i-clock" /></svg></div><h3>Duty Overview</h3></div>
+                      <div class="duty-shift">MORNING Shift</div>
+                      <div class="daycard today">
+                        <div class="dc-k">TODAY</div><div class="dc-d">Tue, 29 Sep</div>
+                        <div class="dc-l">Morning Shift</div><div class="dc-l">Unit APP · Controller · Team B</div>
+                      </div>
+                      <div class="daycard tomorrow">
+                        <div class="dc-k">TOMORROW</div><div class="dc-d">Wed, 30 Sep</div>
+                        <div class="dc-l">Afternoon Shift</div><div class="dc-l">Unit TWR · Controller · Team B</div>
+                      </div>
+                    </div>
+
+                    <div class="card quick">
+                      <div class="card-h"><div class="icirc" style="background:#f1f5f9;color:#475569"><svg class="ic sm"><use href="#i-cal" /></svg></div><h3>Quick Actions</h3></div>
+                      <div class="qgrid">
+                        <div class="tile" id="tLeave"><div class="tile-t">Leave Overview</div><div class="tile-s">Apply for leave and leave summary</div><div class="tile-i" style="background:#dbeafe;color:#2563eb"><svg class="ic xs"><use href="#i-file" /></svg></div></div>
+                        <div class="tile" id="tLic"><div class="tile-t">License Status</div><div class="tile-s">View license, rating, medical and ELPA data</div><div class="tile-i" style="background:#fef3c7;color:#b45309"><svg class="ic xs"><use href="#i-shield" /></svg></div><div class="tile-n">1 renewal due soon</div></div>
+                        <div class="tile"><div class="tile-t">Comp Off</div><div class="tile-s">Check balance and expiry status</div><div class="tile-i" style="background:#ffedd5;color:#ea580c"><svg class="ic xs"><use href="#i-clock" /></svg></div><div class="tile-v">3</div></div>
+                        <div class="tile"><div class="tile-t">Holidays</div><div class="tile-s">Holiday calendar and restricted holidays</div><div class="tile-i" style="background:#d1fae5;color:#047857"><svg class="ic xs"><use href="#i-palm" /></svg></div><div class="tile-n">Gandhi Jayanti in 3 days</div></div>
+                      </div>
+                    </div>
+
+                    <div class="card upcoming" id="cUp">
+                      <div class="card-h" style="margin-bottom:12px"><div class="icirc" style="background:#f3e8ff;color:#9333ea"><svg class="ic sm"><use href="#i-cal" /></svg></div><h4>Upcoming Schedule</h4></div>
+                      <div class="up-row"><div><div class="up-d">Sep 29, Tue</div><div class="up-s">Morning</div></div><div class="badge b-m">M</div></div>
+                      <div class="up-row"><div><div class="up-d">Sep 30, Wed</div><div class="up-s">Afternoon</div></div><div class="badge b-a">A</div></div>
+                      <div class="up-row"><div><div class="up-d">Oct 1, Thu</div><div class="up-s">Night</div></div><div class="badge b-n">N</div></div>
+                      <div class="up-row"><div><div class="up-d">Oct 2, Fri</div><div class="up-s">Night off</div></div><div class="badge b-no">NO</div></div>
+                      <div class="up-row"><div><div class="up-d">Oct 3, Sat</div><div class="up-s">Clear off</div></div><div class="badge b-co">CO</div></div>
+                    </div>
+                  </div></div>
+                </section>
+
+                <!-- ════ Schedule (glimpse) ════ -->
+                <section class="scr" id="scrSched">
+                  <header class="apphdr">
+                    <div class="hdr-menu"><svg class="ic"><use href="#i-menu" /></svg></div>
+                    <div class="hdr-right"><div class="hdr-btn"><svg class="ic"><use href="#i-gear" /></svg></div><div class="hdr-btn"><svg class="ic"><use href="#i-bell" /></svg><span class="dot"></span></div><div class="hdr-btn"><svg class="ic"><use href="#i-moon" /></svg></div><div class="avatar">AM</div></div>
+                  </header>
+                  <div class="vp"><div class="scroll">
+                    <h2 class="pg-h1">My Schedule</h2>
+                    <div class="pg-sub">Arjun Mehta · 10423</div>
+                    <div class="todaysduty"><div class="td-k">Today's Duty</div><div class="td-d">Tue, Sep 29 · 0700 – 1300</div><div class="td-b">Morning</div></div>
+                    <div class="card calcard">
+                      <div class="cal-top"><b>Schedule Calendar</b><span>September 2026</span></div>
+                      <div class="calgrid">
+                        <div class="cg-h">S</div><div class="cg-h">M</div><div class="cg-h">T</div><div class="cg-h">W</div><div class="cg-h">T</div><div class="cg-h">F</div><div class="cg-h">S</div>
+                        <div class="cg-c"><i>20</i><em class="b-co">CO</em></div><div class="cg-c"><i>21</i><em class="b-m">M</em></div><div class="cg-c"><i>22</i><em class="b-a">A</em></div><div class="cg-c"><i>23</i><em class="b-n">N</em></div><div class="cg-c"><i>24</i><em class="b-no">NO</em></div><div class="cg-c"><i>25</i><em class="b-co">CO</em></div><div class="cg-c"><i>26</i><em class="b-m">M</em></div>
+                        <div class="cg-c"><i>27</i><em class="b-a">A</em></div><div class="cg-c"><i>28</i><em class="b-n">N</em></div><div class="cg-c now"><i>29</i><em class="b-m">M</em></div><div class="cg-c"><i>30</i><em class="b-a">A</em></div><div class="cg-c"><i>1</i><em class="b-n">N</em></div><div class="cg-c"><i>2</i><em class="b-no">NO</em></div><div class="cg-c"><i>3</i><em class="b-co">CO</em></div>
+                        <div class="cg-c"><i>4</i><em class="b-m">M</em></div><div class="cg-c"><i>5</i><em class="b-a">A</em></div><div class="cg-c"><i>6</i><em class="b-n">N</em></div><div class="cg-c"><i>7</i><em class="b-no">NO</em></div><div class="cg-c"><i>8</i><em class="b-co">CO</em></div><div class="cg-c"><i>9</i><em class="b-m">M</em></div><div class="cg-c"><i>10</i><em class="b-a">A</em></div>
+                      </div>
+                    </div>
+                  </div></div>
+                </section>
+
+                <!-- ════ Shift Roster ════ -->
+                <section class="scr" id="scrRoster">
+                  <header class="apphdr">
+                    <div class="hdr-menu"><svg class="ic"><use href="#i-menu" /></svg></div>
+                    <div class="hdr-title">Shift Roster</div>
+                    <div class="hdr-right"><div class="hdr-btn"><svg class="ic"><use href="#i-gear" /></svg></div><div class="hdr-btn"><svg class="ic"><use href="#i-bell" /></svg><span class="dot"></span></div><div class="hdr-btn"><svg class="ic"><use href="#i-moon" /></svg></div><div class="avatar">AM</div></div>
+                  </header>
+                  <div class="vp"><div class="scroll" id="rosterScroll">
+                    <div class="hl" id="hlCal" style="left:24px;top:149px;width:162px;height:48px;border-radius:12px"></div>
+                    <div class="hl" id="hlYou" style="left:100px;top:451px;width:172px;height:54px;border-radius:12px"></div>
+                    <div class="card ctl">
+                      <div class="strip-row">
+                        <div class="navbtn" style="left:0"><svg class="ic sm"><use href="#i-left" /></svg></div>
+                        <div class="strip">
+                          <div id="daySel" style="transform:translateX(135.42px)"></div>
+                          <div class="day" id="d0" style="left:0px"><span class="dw">SAT</span><span class="dn">26</span><span class="dm">Sep</span></div>
+                          <div class="day" id="d1" style="left:45.14px"><span class="dw">SUN</span><span class="dn">27</span><span class="dm">Sep</span></div>
+                          <div class="day" id="d2" style="left:90.28px"><span class="dw">MON</span><span class="dn">28</span><span class="dm">Sep</span></div>
+                          <div class="day is-today" id="d3" style="left:135.42px"><span class="dw">TUE</span><span class="dn">29</span><span class="dm">Sep</span><span class="todaydot"></span></div>
+                          <div class="day" id="d4" style="left:180.56px"><span class="dw">WED</span><span class="dn">30</span><span class="dm">Sep</span></div>
+                          <div class="day" id="d5" style="left:225.7px"><span class="dw">THU</span><span class="dn">1</span><span class="dm">Oct</span></div>
+                          <div class="day" id="d6" style="left:270.84px"><span class="dw">FRI</span><span class="dn">2</span><span class="dm">Oct</span></div>
+                        </div>
+                        <div class="navbtn" style="left:358px"><svg class="ic sm"><use href="#i-right" /></svg></div>
+                      </div>
+                      <div class="ctl-2">
+                        <div class="search"><svg class="ic xs"><use href="#i-search" /></svg>Search name, position, unit...</div>
+                        <div class="ctl-3">
+                          <div class="calbtn"><svg class="ic xs" style="color:#64748b"><use href="#i-cal" /></svg><div class="cv"><span id="calA">29 Sep 2026</span><span id="calB" style="opacity:0">01 Oct 2026</span></div></div>
+                          <div id="todayBtn">Today</div>
+                          <div class="toggle"><div class="on"><svg class="ic xs"><use href="#i-grid" /></svg></div><div><svg class="ic xs"><use href="#i-list" /></svg></div></div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="shifts">
+                      <div id="shiftSel"></div>
+                      <div class="sbtn" style="left:0"><span class="sn">Morning</span><span class="st" id="stM"><span id="tmM1">Team B</span><span id="tmM2" style="opacity:0">Team D</span></span></div>
+                      <div class="sbtn" style="left:140.67px"><span class="sn">Afternoon</span><span class="st" id="stA"><span id="tmA1">Team A</span><span id="tmA2" style="opacity:0">Team C</span></span></div>
+                      <div class="sbtn" style="left:281.33px"><span class="sn">Night</span><span class="st" id="stN"><span id="tmN1">Team E</span><span id="tmN2" style="opacity:0">Team B</span></span></div>
+                    </div>
+
+                    <div class="card panel">
+                      <!-- A: 29 Sep, Morning, Team B -->
+                      <div class="pv first" id="pvA">
+                        <div class="pv-h"><div class="pv-l"><span class="pv-dot"></span><div><div class="pv-n">Morning shift</div><div class="pv-w">0700 – 1300</div></div></div><div class="pv-r"><div class="pv-k">ON DUTY</div><div class="pv-t">Team B</div></div></div>
+                        <div class="pv-b"><div class="pv-c"><svg class="ic xs"><use href="#i-users" /></svg>10 ON DUTY</div>
+                          <div class="rg"><div class="rg-h"><div>UNIT</div><div>CONTROLLER</div><div>ASSISTANT</div></div>
+                            <div class="rg-r"><div class="u">ACC-E</div><div>S. Banerjee</div><div>R. Iyer</div></div>
+                            <div class="rg-r"><div class="u">ACC-W</div><div>P. Ghosh</div><div>K. Nair</div></div>
+                            <div class="rg-r"><div class="u">APP</div><div class="me"><span>A. Mehta</span></div><div>D. Roy</div></div>
+                            <div class="rg-r"><div class="u">TWR</div><div>M. Das</div><div>T. Paul</div></div>
+                            <div class="rg-r"><div class="u">SMC</div><div>N. Sen</div><div>V. Rao</div></div>
+                          </div></div>
+                      </div>
+                      <!-- B: 1 Oct, Morning, Team D -->
+                      <div class="pv" id="pvB">
+                        <div class="pv-h"><div class="pv-l"><span class="pv-dot"></span><div><div class="pv-n">Morning shift</div><div class="pv-w">0700 – 1300</div></div></div><div class="pv-r"><div class="pv-k">ON DUTY</div><div class="pv-t">Team D</div></div></div>
+                        <div class="pv-b"><div class="pv-c"><svg class="ic xs"><use href="#i-users" /></svg>10 ON DUTY</div>
+                          <div class="rg"><div class="rg-h"><div>UNIT</div><div>CONTROLLER</div><div>ASSISTANT</div></div>
+                            <div class="rg-r"><div class="u">ACC-E</div><div>J. Kapoor</div><div>S. Dutta</div></div>
+                            <div class="rg-r"><div class="u">ACC-W</div><div>R. Bose</div><div>H. Khan</div></div>
+                            <div class="rg-r"><div class="u">APP</div><div>L. Pillai</div><div>B. Saha</div></div>
+                            <div class="rg-r"><div class="u">TWR</div><div>F. Ali</div><div>G. Menon</div></div>
+                            <div class="rg-r"><div class="u">SMC</div><div>C. Jain</div><div>E. Verma</div></div>
+                          </div></div>
+                      </div>
+                      <!-- C: 1 Oct, Night, Team B -->
+                      <div class="pv" id="pvC">
+                        <div class="pv-h"><div class="pv-l"><span class="pv-dot"></span><div><div class="pv-n">Night shift</div><div class="pv-w">1900 – 0700</div></div></div><div class="pv-r"><div class="pv-k">ON DUTY</div><div class="pv-t">Team B</div></div></div>
+                        <div class="pv-b"><div class="pv-c"><svg class="ic xs"><use href="#i-users" /></svg>10 ON DUTY</div>
+                          <div class="rg"><div class="rg-h"><div>UNIT</div><div>CONTROLLER</div><div>ASSISTANT</div></div>
+                            <div class="rg-r"><div class="u">ACC-E</div><div>R. Iyer</div><div>S. Banerjee</div></div>
+                            <div class="rg-r"><div class="u">ACC-W</div><div class="me"><span>A. Mehta</span></div><div>P. Ghosh</div></div>
+                            <div class="rg-r"><div class="u">APP</div><div>D. Roy</div><div>K. Nair</div></div>
+                            <div class="rg-r"><div class="u">TWR</div><div>T. Paul</div><div>M. Das</div></div>
+                            <div class="rg-r"><div class="u">SMC</div><div>V. Rao</div><div>N. Sen</div></div>
+                          </div></div>
+                      </div>
+                    </div>
+                  </div></div>
+                </section>
+
+                <!-- ════ BA Test (glimpse) ════ -->
+                <section class="scr" id="scrBA">
+                  <header class="apphdr">
+                    <div class="hdr-menu"><svg class="ic"><use href="#i-menu" /></svg></div>
+                    <div class="hdr-title">BA Test List</div>
+                    <div class="hdr-right"><div class="hdr-btn"><svg class="ic"><use href="#i-gear" /></svg></div><div class="hdr-btn"><svg class="ic"><use href="#i-bell" /></svg><span class="dot"></span></div><div class="hdr-btn"><svg class="ic"><use href="#i-moon" /></svg></div><div class="avatar">AM</div></div>
+                  </header>
+                  <div class="vp"><div class="scroll">
+                    <div class="pg-sub" style="margin-top:0">Current Breath Analyser test roster</div>
+                    <div class="card ba-card">
+                      <div class="card-h"><div class="icirc" style="background:#fee2e2;color:#b91c1c"><svg class="ic sm"><use href="#i-cal" /></svg></div><h4>Tue, 29 Sep 2026</h4></div>
+                      <div class="ba-sec">MAIN LIST</div>
+                      <div class="ba-row"><div><b>S. Banerjee</b></div><span>Morning</span></div>
+                      <div class="ba-row"><div><b>K. Nair</b></div><span>Morning</span></div>
+                      <div class="ba-row"><div><b>T. Paul</b></div><span>Afternoon</span></div>
+                      <div class="ba-sec" style="margin-top:14px">STANDBY</div>
+                      <div class="ba-row"><div><b>V. Rao</b></div><span class="ba-tag" style="background:#fef3c7;color:#92400e">Standby</span></div>
+                    </div>
+                  </div></div>
+                </section>
+
+                <!-- ════ App Settings ════ -->
+                <section class="scr" id="scrSettings">
+                  <header class="apphdr">
+                    <div class="hdr-menu"><svg class="ic"><use href="#i-menu" /></svg></div>
+                    <div class="hdr-right"><div class="hdr-btn"><svg class="ic"><use href="#i-gear" /></svg></div><div class="hdr-btn"><svg class="ic"><use href="#i-bell" /></svg><span class="dot"></span></div><div class="hdr-btn"><svg class="ic"><use href="#i-moon" /></svg></div><div class="avatar">AM</div></div>
+                  </header>
+                  <div class="vp"><div class="scroll" id="setScroll">
+                    <div class="hl" id="hlPwd" style="left:12px;top:1200px;width:428px;height:490px;border-radius:22px"></div>
+                    <div class="sethero" id="setHero">
+                      <div class="set-logo"><img src="assets/img/logo-settings.png" alt="" /></div>
+                      <div class="set-badges"><span style="background:#0369a1;color:#fff">Settings Hub</span><span style="border:1px solid rgba(255,255,255,0.25);color:#f1f5f9">Atcora</span><span style="border:1px solid rgba(110,231,183,0.35);background:rgba(110,231,183,0.1);color:#d1fae5">employee portal</span></div>
+                      <div class="set-h1">App Settings</div>
+                      <div class="set-metrics">
+                        <div class="set-metric"><div class="k">PORTAL</div><div class="v">Employee workspace</div></div>
+                        <div class="set-metric"><div class="k">NOTIFICATIONS</div><div class="v" style="color:#6ee7b7">Enabled</div></div>
+                        <div class="set-metric"><div class="k">RELEASE</div><div class="v">Phase 8 build</div></div>
+                        <div class="set-metric"><div class="k">LAST UPDATED</div><div class="v">26 Mar 2026</div></div>
+                      </div>
+                    </div>
+                    <div class="card guide" id="setGuide">
+                      <h4>Workspace Guide</h4>
+                      <div class="glinks">
+                        <div class="glink">1. Reset Password<svg class="ic xs"><use href="#i-right" /></svg></div>
+                        <div class="glink">2. Notification Settings<svg class="ic xs"><use href="#i-right" /></svg></div>
+                        <div class="glink">3. About the App<svg class="ic xs"><use href="#i-right" /></svg></div>
+                        <div class="glink">4. Feedback and Problem Contact<svg class="ic xs"><use href="#i-right" /></svg></div>
+                        <div class="glink">5. FAQ<svg class="ic xs"><use href="#i-right" /></svg></div>
+                        <div class="glink">6. Privacy and Data Use<svg class="ic xs"><use href="#i-right" /></svg></div>
+                      </div>
+                    </div>
+                    <div class="pwsec">
+                      <div class="pw-h"><div class="pw-eb">ACCOUNT SECURITY</div><div class="pw-t">Password and Access Recovery</div></div>
+                      <div class="pw-info">Send a password reset confirmation email to your authenticated email address. Open the link from that mail to set the new password securely.</div>
+                      <div class="card pwcard">
+                        <div class="pwc-h"><div class="pwc-t"><svg class="ic sm"><use href="#i-key" /></svg>Password Change Confirmation</div><div class="pwc-d">We will send a secure link to your signed-in email address.</div></div>
+                        <div class="pwc-b">
+                          <div id="pwAlert"><svg class="ic sm" style="flex:0 0 18px;margin-top:1px"><use href="#i-check" /></svg><div>Confirmation email sent. Check your email to continue.</div></div>
+                          <div id="pwMove">
+                            <div class="how"><div class="how-t"><svg class="ic xs"><use href="#i-mail" /></svg>How this works</div>
+                              <ul><li>1. Send the confirmation email to your authenticated address.</li><li>2. Open the secure link from the email.</li><li>3. Choose the new password on the reset page.</li></ul></div>
+                            <div id="pwBtn"><span id="pwB1">Send Confirmation Email</span><span id="pwB2" style="opacity:0"><i class="spin" id="pwSpin"></i>Sending...</span><span id="pwB3" style="opacity:0">Email Sent</span></div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div></div>
+                </section>
+
+                <!-- ════ Leave Summary ════ -->
+                <section class="scr" id="scrLeave">
+                  <header class="apphdr">
+                    <div class="hdr-menu"><svg class="ic"><use href="#i-menu" /></svg></div>
+                    <div class="hdr-right"><div class="hdr-btn"><svg class="ic"><use href="#i-gear" /></svg></div><div class="hdr-btn"><svg class="ic"><use href="#i-bell" /></svg><span class="dot"></span></div><div class="hdr-btn"><svg class="ic"><use href="#i-moon" /></svg></div><div class="avatar">AM</div></div>
+                  </header>
+                  <div class="vp"><div class="scroll" id="leaveScroll">
+                    <div class="hl" id="hlTiles" style="left:12px;top:208px;width:428px;height:212px"></div>
+                    <div class="hl" id="hlComp" style="left:225px;top:208px;width:215px;height:107px"></div>
+                    <div class="hl" id="hlLedger" style="left:12px;top:516px;width:428px;height:474px"></div>
+                    <div class="lv-top">
+                      <h2 class="lv-h1">Leave Summary</h2>
+                      <div class="lv-sub">View your leave balances and usage from the official register</div>
+                      <div class="lv-row"><div class="sel"><svg class="ic xs" style="color:#64748b"><use href="#i-cal" /></svg>2026<svg class="ic xs" style="margin-left:auto;color:#64748b"><use href="#i-down" /></svg></div><div class="btnp">Apply Leave</div></div>
+                    </div>
+                    <div class="lv-av">Leave Availability</div>
+                    <div class="tiles">
+                      <div class="bt" id="bt1"><div class="bt-l">Casual Leave</div><div class="bt-v"><b>8</b><span>of 12 left</span></div><div class="bar"><div style="flex-grow:8;background:#0ea5e9"></div><div style="flex-grow:4;background:#cbd5e1"></div></div></div>
+                      <div class="bt" id="bt2"><div class="bt-l">Compensatory Off</div><div class="bt-v"><b>3</b><span>available of 5</span></div><div class="bar"><div style="flex-grow:3;background:#10b981"></div><div style="flex-grow:2;background:#cbd5e1"></div></div></div>
+                      <div class="bt" id="bt3"><div class="bt-l">Restricted Holiday</div><div class="bt-v"><b>1</b><span>of 2 left</span></div><div class="bar"><div style="flex-grow:1;background:#f59e0b"></div><div style="flex-grow:1;background:#cbd5e1"></div></div></div>
+                      <div class="bt" id="bt4"><div class="bt-l">Earned Leave</div><div class="bt-v"><b>6</b><span>days availed</span></div><div class="bar"></div></div>
+                    </div>
+                    <div class="rail"><svg class="ic" style="color:#b45309;flex:0 0 22px"><use href="#i-clock" /></svg><p><b>1 comp-off expires within 30 days</b> · earliest 14 Oct</p><span class="view">View</span></div>
+                    <div class="card ledger">
+                      <div class="lg-h"><b>Comp-Off Balance</b><div class="seg"><span class="on">Available</span><span>All</span></div></div>
+                      <div class="lg-s"><div><b>5</b><span>Earned</span></div><div><b style="color:#047857">3</b><span>Available</span></div><div><b>2</b><span>Used</span></div><div><b>0</b><span>Expired</span></div></div>
+                      <div class="lg-r"><div class="lg-d">12 Sep 2026</div><div class="lg-m">Night OPE<span class="src src-ope">OPE</span></div><div class="lg-st" style="color:#047857"><i style="background:#10b981"></i>72 days left</div>
+                        <dl class="lg-dl"><div><dt>EXPIRES</dt><dd>10 Dec 2026</dd></div><div><dt>LEAVE USED ON</dt><dd>—</dd></div></dl></div>
+                      <div class="lg-r" id="lr2"><div class="lg-d">27 Aug 2026</div><div class="lg-m">Morning OPE<span class="src src-co">Comp-off</span></div><div class="lg-st" style="color:#047857"><i style="background:#10b981"></i>56 days left</div>
+                        <dl class="lg-dl"><div><dt>EXPIRES</dt><dd>24 Nov 2026</dd></div><div><dt>LEAVE USED ON</dt><dd>—</dd></div></dl></div>
+                      <div class="lg-r" id="lr3"><div class="lg-d">17 Jul 2026</div><div class="lg-m">Closed holiday<span class="src src-co">Comp-off</span></div><div class="lg-st" style="color:#b45309"><i style="background:#f59e0b"></i>15 days left</div>
+                        <dl class="lg-dl"><div><dt>EXPIRES</dt><dd>14 Oct 2026</dd></div><div><dt>LEAVE USED ON</dt><dd>—</dd></div></dl></div>
+                    </div>
+                  </div></div>
+                </section>
+
+                <!-- ════ License Status ════ -->
+                <section class="scr" id="scrLicense">
+                  <header class="apphdr">
+                    <div class="hdr-menu"><svg class="ic"><use href="#i-menu" /></svg></div>
+                    <div class="hdr-right"><div class="hdr-btn"><svg class="ic"><use href="#i-gear" /></svg></div><div class="hdr-btn"><svg class="ic"><use href="#i-bell" /></svg><span class="dot"></span></div><div class="hdr-btn"><svg class="ic"><use href="#i-moon" /></svg></div><div class="avatar">AM</div></div>
+                  </header>
+                  <div class="vp"><div class="scroll" id="licScroll">
+                    <div class="hl" id="hlReady" style="left:28px;top:508px;width:396px;height:202px"></div>
+                    <div class="hl" id="hlWatch" style="left:12px;top:732px;width:428px;height:508px"></div>
+                    <div class="lichero" id="licHero">
+                      <div class="lh-t"><svg class="ic"><use href="#i-shield" /></svg>License Status</div>
+                      <div class="lh-d">Find all the details of license, ratings, expiry dates, and related validity records.</div>
+                      <div class="lh-m">
+                        <div class="mc"><div class="k">LICENSE NUMBER</div><div class="v">ATCO/KOL/2014/052</div><div class="h">Stored in training records</div></div>
+                        <div class="mc"><div class="k">HIGHEST RATING</div><div class="v">Approach (APP)</div></div>
+                        <div class="mc"><div class="k">ACTIVE RATINGS</div><div class="v">2</div><div class="h">Operational rating cards below</div></div>
+                        <div class="mc"><div class="k">NEXT REVIEW</div><div class="v">12 Jun 2027</div><div class="h">Aerodrome (ADC)</div></div>
+                      </div>
+                      <div class="ready">
+                        <div class="rd-k">OVERALL READINESS</div>
+                        <div class="rd-v">Renewal window</div>
+                        <div class="rd-pill"><svg class="ic xs"><use href="#i-alert" /></svg>WARNING</div>
+                        <div class="rd-s">1 item is due soon.</div>
+                        <div class="rd-g"><div><i>EXPIRED</i><b>0</b></div><div><i>DUE SOON</i><b>1</b></div><div><i>LAST SYNC</i><b class="sm">28 Sep 2026</b></div></div>
+                      </div>
+                    </div>
+                    <div class="wl-t"><svg class="ic sm"><use href="#i-clock3" /></svg>Watchlist</div>
+                    <div class="wl" id="wlList">
+                      <div class="wi"><div class="wi-l">ELPA Level 5</div><div class="wi-s">ICAO language proficiency level 5</div><div class="hb hb-warn">21d left</div><div class="wi-f"><span>ELPA</span><span>20 Oct 2026</span></div></div>
+                      <div class="wi"><div class="wi-l">Medical Fitness</div><div class="wi-s">Fit · Class 3 medical assessment</div><div class="hb hb-ok">Current</div><div class="wi-f"><span>MEDICAL</span><span>14 Jan 2027</span></div></div>
+                      <div class="wi"><div class="wi-l">Approach (APP)</div><div class="wi-s">Proficiency validity based on latest proficiency or endorsement</div><div class="hb hb-ok">Current</div><div class="wi-f"><span>RATING</span><span>12 Mar 2027</span></div></div>
+                      <div class="wi"><div class="wi-l">Aerodrome (ADC)</div><div class="wi-s">Proficiency validity based on latest proficiency or endorsement</div><div class="hb hb-ok">Current</div><div class="wi-f"><span>RATING</span><span>12 Jun 2027</span></div></div>
+                    </div>
+                  </div></div>
+                </section>
+              </div>
+
+              <!-- Toast (shadcn toast renders at the top on phones) -->
+              <div id="toast"><b>Confirmation email sent</b><span>Open the link in your email to finish changing the password.</span></div>
+
+              <!-- Bottom navigation -->
+              <nav id="nav">
+                <div class="navBar">
+                  <div id="navPlain"></div>
+                  <div id="navTrack"><div class="cutout"></div><div class="ndot"></div></div>
+                  <div class="navList">
+                    <div class="ni" id="ni0"><span class="iconSlot"><svg class="ic"><use href="#n-dash" /></svg></span><span class="lbl">Dashboard</span></div>
+                    <div class="ni" id="ni1"><span class="iconSlot"><svg class="ic" style="stroke-width:2.2"><use href="#n-sched" /></svg></span><span class="lbl">Schedule</span></div>
+                    <div class="ni" id="ni2"><span class="iconSlot"><svg class="ic" style="stroke-width:2.2"><use href="#n-roster" /></svg></span><span class="lbl">Shift Roster</span></div>
+                    <div class="ni" id="ni3"><span class="iconSlot"><svg class="ic" style="stroke-width:2.2"><use href="#n-ba" /></svg></span><span class="lbl">BA Test</span></div>
+                  </div>
+                </div>
+              </nav>
+
+              <div id="tapRing"></div>
+              <div id="tapDot"></div>
+            </div>
+          </div>
+        </div>
+        </div>
+      </div>
+
+      <!-- ═══ Audio ═══ -->
+      <audio id="bgm" data-start="0" data-duration="47" data-track-index="10" data-volume="1" src="assets/music/happy-beats-business-moves-vol-1-by-ende-dot-app.mp3"></audio>
+      <audio id="sx-logo" data-start="0.1" data-duration="0.18" data-track-index="11" data-volume="0.6" src="assets/sfx/impact/impactSoft_medium_001.ogg"></audio>
+      <audio id="sx-phone" data-start="1.3" data-duration="0.15" data-track-index="12" data-volume="0.55" src="assets/sfx/impact/impactSoft_medium_004.ogg"></audio>
+      <audio id="sx-ch1" data-start="3.52" data-duration="0.11" data-track-index="11" data-volume="0.55" src="assets/sfx/interface/drop_001.ogg"></audio>
+      <audio id="sx-ch2" data-start="10.01" data-duration="0.19" data-track-index="11" data-volume="0.55" src="assets/sfx/interface/drop_002.ogg"></audio>
+      <audio id="sx-t1" data-start="11.0" data-duration="0.06" data-track-index="12" data-volume="0.7" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sx-t2" data-start="12.0" data-duration="0.06" data-track-index="12" data-volume="0.7" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sx-t3" data-start="13.0" data-duration="0.06" data-track-index="12" data-volume="0.7" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sx-t4" data-start="14.0" data-duration="0.06" data-track-index="12" data-volume="0.7" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sx-ch3" data-start="15.5" data-duration="0.11" data-track-index="11" data-volume="0.55" src="assets/sfx/interface/drop_001.ogg"></audio>
+      <audio id="sx-t5" data-start="16.5" data-duration="0.06" data-track-index="12" data-volume="0.7" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sx-t6" data-start="18.99" data-duration="0.06" data-track-index="12" data-volume="0.7" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sx-ok" data-start="20.02" data-duration="0.12" data-track-index="11" data-volume="0.7" src="assets/sfx/interface/bong_001.ogg"></audio>
+      <audio id="sx-ch4" data-start="21.99" data-duration="0.19" data-track-index="11" data-volume="0.55" src="assets/sfx/interface/drop_002.ogg"></audio>
+      <audio id="sx-t7" data-start="22.49" data-duration="0.06" data-track-index="12" data-volume="0.7" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sx-t8" data-start="23.49" data-duration="0.06" data-track-index="12" data-volume="0.7" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sx-t9" data-start="26.98" data-duration="0.06" data-track-index="12" data-volume="0.7" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sx-ch5" data-start="29.48" data-duration="0.11" data-track-index="11" data-volume="0.55" src="assets/sfx/interface/drop_001.ogg"></audio>
+      <audio id="sx-t10" data-start="30.47" data-duration="0.06" data-track-index="12" data-volume="0.7" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sx-tiles" data-start="31.05" data-duration="0.6" data-track-index="13" data-volume="0.45" src="assets/sfx/casino/card-slide-1.ogg"></audio>
+      <audio id="sx-ch6" data-start="36.96" data-duration="0.19" data-track-index="11" data-volume="0.55" src="assets/sfx/interface/drop_002.ogg"></audio>
+      <audio id="sx-t11" data-start="37.96" data-duration="0.06" data-track-index="12" data-volume="0.7" src="assets/sfx/ui/click2.ogg"></audio>
+      <audio id="sx-hero" data-start="38.3" data-duration="0.15" data-track-index="13" data-volume="0.5" src="assets/sfx/impact/impactSoft_medium_004.ogg"></audio>
+      <audio id="sx-out" data-start="43.45" data-duration="0.18" data-track-index="11" data-volume="0.55" src="assets/sfx/impact/impactSoft_medium_001.ogg"></audio>
+      <audio id="sx-bell" data-start="44.45" data-duration="1.48" data-track-index="12" data-volume="0.6" src="assets/sfx/impact/impactBell_heavy_000.ogg"></audio>
+    </div>
+
+    <script>
+      window.__timelines = window.__timelines || {};
+      const tl = gsap.timeline({ paused: true });
+
+      // Beat grid of the bundled track (120.19 BPM, first beat 3.0186s).
+      const B = (n) => +(3.0186 + n * 0.49921).toFixed(3);
+
+      // ── Audio-reactive: music energy breathes the sky glow and radar sweep ──
+      (function () {
+        const E = window.AUDIO_ENERGY;
+        const step = 1 / E.fps;
+        const clamp = (v) => Math.max(0, Math.min(1, v));
+        for (let i = 0; i < E.frames.length && i * step < 47; i++) {
+          const rms = clamp((E.frames[i][0] - 0.18) / 0.47);
+          const bass = clamp(E.frames[i][1] / 0.55);
+          tl.to("#glow", { opacity: 0.55 + 0.45 * rms, scale: 1 + 0.06 * bass, duration: step, ease: "none" }, i * step);
+          tl.to("#sweep", { opacity: 0.6 + 0.4 * rms, duration: step, ease: "none" }, i * step);
+        }
+      })();
+      tl.set("#glow", { opacity: 0.4 }, 0);
+      tl.to("#sweepWrap", { rotation: 540, duration: 47, ease: "none" }, 0);
+      tl.fromTo("#blip", { opacity: 0.2, scale: 0.7 }, { opacity: 1, scale: 1.15, duration: 1.2, ease: "sine.inOut", yoyo: true, repeat: 37 }, 0);
+      tl.to("#glow2", { x: 60, y: -40, duration: 47, ease: "sine.inOut" }, 0);
+      tl.to("#glow3", { x: 80, y: 30, duration: 47, ease: "sine.inOut" }, 0);
+
+      // ── Helpers ──────────────────────────────────────────────────────────────
+      function tap(t, x, y) {
+        tl.set("#tapDot", { x: x - 29, y: y - 29, opacity: 0, scale: 1.35 }, t - 0.3);
+        tl.to("#tapDot", { opacity: 1, scale: 1, duration: 0.2, ease: "power2.out" }, t - 0.25);
+        tl.to("#tapDot", { scale: 0.82, duration: 0.08, ease: "power1.in" }, t);
+        tl.to("#tapDot", { scale: 1, opacity: 0, duration: 0.35, ease: "power1.out" }, t + 0.1);
+        tl.set("#tapRing", { x: x - 29, y: y - 29, opacity: 0.95, scale: 0.6 }, t);
+        tl.to("#tapRing", { opacity: 0, scale: 2.2, duration: 0.5, ease: "power2.out" }, t);
+      }
+
+      function chapterIn(id, t) {
+        const p = "#" + id;
+        tl.set(p, { autoAlpha: 1 }, t);
+        tl.fromTo(p + " .eyebrow", { x: -30, opacity: 0 }, { x: 0, opacity: 1, duration: 0.45, ease: "power3.out", immediateRender: false }, t);
+        tl.fromTo(p + " .title", { y: 44, opacity: 0 }, { y: 0, opacity: 1, duration: 0.65, ease: "expo.out", immediateRender: false }, t + 0.08);
+        tl.fromTo(p + " .divider", { scaleX: 0 }, { scaleX: 1, duration: 0.5, ease: "power2.inOut", immediateRender: false }, t + 0.22);
+      }
+      function chapterOut(id, t) {
+        tl.to("#" + id, { autoAlpha: 0, x: -50, duration: 0.35, ease: "power2.in" }, t);
+      }
+      const markerOn = { backgroundColor: "#38bdf8", borderColor: "#38bdf8", color: "#0b1934" };
+      const markerOff = { backgroundColor: "rgba(56,189,248,0)", borderColor: "rgba(125,211,252,0.6)", color: "#7dd3fc" };
+      function stepIn(sel, t, prev) {
+        tl.fromTo(sel, { x: -26, opacity: 0 }, { x: 0, opacity: 1, duration: 0.5, ease: "power3.out", immediateRender: false }, t);
+        tl.to(sel + " .marker", { ...markerOn, duration: 0.25 }, t + 0.1);
+        if (prev) tl.to(prev + " .marker", { ...markerOff, duration: 0.25 }, t + 0.1);
+      }
+      function ringOn(sel, t, dur) {
+        tl.fromTo(sel, { opacity: 0, scale: 1.04 }, { opacity: 1, scale: 1, duration: 0.3, ease: "power2.out", immediateRender: false }, t);
+        tl.to(sel, { opacity: 0, duration: 0.25, ease: "power1.in" }, t + dur);
+      }
+
+      // Rail chips
+      const chipActive = { backgroundColor: "#38bdf8", borderColor: "#38bdf8", color: "#0b1934" };
+      const chipDone = { backgroundColor: "rgba(78,225,160,0.12)", borderColor: "rgba(78,225,160,0.5)", color: "#a7f3d0" };
+      function chipOn(n, t) {
+        tl.to("#rc" + n, { ...chipActive, duration: 0.3 }, t);
+        if (n > 1) {
+          tl.to("#rc" + (n - 1), { ...chipDone, duration: 0.3 }, t);
+          tl.to("#rc" + (n - 1) + " .num", { opacity: 0, duration: 0.2 }, t);
+          tl.fromTo("#rc" + (n - 1) + " .chk", { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.35, ease: "back.out(2.5)", immediateRender: false }, t);
+        }
+      }
+
+      // Phone screens
+      let cur = "scrDash";
+      function go(to, t, mode) {
+        const from = cur;
+        cur = to;
+        if (mode === "push") {
+          tl.set("#" + to, { x: 452, autoAlpha: 1 }, t);
+          tl.to("#" + to, { x: 0, duration: 0.45, ease: "power3.out" }, t);
+          tl.to("#" + from, { x: -110, autoAlpha: 0, duration: 0.45, ease: "power3.out" }, t);
+          tl.set("#" + from, { x: 0 }, t + 0.5);
+        } else {
+          tl.fromTo("#" + to, { autoAlpha: 0 }, { autoAlpha: 1, duration: 0.28, ease: "power1.out", immediateRender: false }, t);
+          tl.to("#" + from, { autoAlpha: 0, duration: 0.28, ease: "power1.out" }, t);
+        }
+      }
+
+      // Bottom nav — mirrors BottomNav: sliding notch + bubble, active icon lifts, its label hides
+      function nav(index, t, instant) {
+        const d = instant ? 0 : 0.36;
+        if (index < 0) {
+          tl.to("#navTrack", { opacity: 0, duration: 0.2 }, t);
+          tl.to("#navPlain", { opacity: 1, duration: 0.2 }, t);
+        } else {
+          tl.to("#navPlain", { opacity: 0, duration: instant ? 0 : 0.2 }, t);
+          tl.to("#navTrack", { opacity: 1, xPercent: index * 100, duration: d, ease: "back.out(1.6)" }, t);
+        }
+        for (let i = 0; i < 4; i++) {
+          const on = i === index;
+          tl.to("#ni" + i + " .iconSlot", { y: on ? -6 : 0, color: on ? "#1b6644" : "#64748b", duration: d, ease: "back.out(1.6)" }, t);
+          tl.to("#ni" + i + " .lbl", { opacity: on ? 0 : 1, y: on ? 4 : 0, scale: on ? 0.85 : 1, duration: instant ? 0 : 0.22 }, t);
+        }
+      }
+
+      // ════ Initial state ════
+      nav(0, 0, true);
+      tl.set("#phoneWrap", { y: 1120 }, 0);
+      tl.set("#brandLogo", { x: 448, y: 878, scale: 3.4, opacity: 0, transformOrigin: "50% 50%" }, 0);
+      tl.set("#brandWords", { opacity: 0, x: -16 }, 0);
+
+      // Blocks that sit below the fold stay hidden until they scroll into view,
+      // so nothing lives clipped under the floating nav or the status bar.
+      tl.set("#cUp, #lr2, #lr3, #wlList", { autoAlpha: 0 }, 0);
+
+      // ════ S1 · Intro 0 – 3.52 ════
+      tl.fromTo("#brandLogo", { opacity: 0, scale: 2.6 }, { opacity: 1, scale: 3.4, duration: 0.5, ease: "back.out(1.4)", immediateRender: false }, 0.1);
+      tl.to("#brandLogo", { x: 0, y: 0, scale: 1, duration: 0.55, ease: "power3.inOut" }, 0.65);
+      tl.to("#phoneWrap", { y: 0, duration: 0.95, ease: "expo.out" }, 0.7);
+      tl.to("#brandWords", { opacity: 1, x: 0, duration: 0.45, ease: "power2.out" }, 1.15);
+      tl.set("#ch0", { autoAlpha: 1 }, 1.05);
+      tl.fromTo("#ch0 .title", { y: 50, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: "expo.out", immediateRender: false }, 1.05);
+      tl.fromTo("#ch0 .sub", { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: "power3.out", immediateRender: false }, 1.4);
+      tl.fromTo("#rail .chip", { y: 24, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: "power3.out", stagger: 0.06, immediateRender: false }, 1.8);
+      chapterOut("ch0", 3.25);
+
+      // ════ S2 · Home 3.52 – 10.01 ════
+      chapterIn("ch1", B(1)); // beat-grid: 3.52s
+      chipOn(1, B(1));
+      stepIn("#c1s1", 3.9);
+      ringOn("#hlDuty", 3.95, 1.6);
+      stepIn("#c1s2", 5.75, "#c1s1");
+      tl.to("#dashScroll", { y: -250, duration: 0.6, ease: "power2.inOut" }, 5.65);
+      tl.set("#cUp", { autoAlpha: 1 }, 5.65);
+      ringOn("#hlQuick", 5.95, 1.55);
+      stepIn("#c1s3", 7.6, "#c1s2");
+      tl.to("#dashScroll", { y: -560, duration: 0.7, ease: "power2.inOut" }, 7.55);
+      ringOn("#hlUp", 7.95, 1.75);
+      chapterOut("ch1", 9.66);
+
+      // ════ S3 · Bottom navigation 10.01 – 15.50 ════
+      chapterIn("ch2", B(14)); // beat-grid: 10.01s
+      chipOn(2, B(14));
+      tl.to("#phoneWrap", { scale: 1.12, duration: 0.85, ease: "power3.inOut" }, 10.1);
+      stepIn("#c2s1", 10.35);
+      tl.to("#w0", { color: "#7dd3fc", duration: 0.2 }, 10.4);
+      const navTaps = [
+        [B(16), 1, "scrSched", 173],
+        [B(18), 2, "scrRoster", 279],
+        [B(20), 3, "scrBA", 385],
+      ];
+      navTaps.forEach(([t, i, scr, x]) => {
+        tap(t, x, 902); // beat-grid: 11.01s, 12.00s, 13.00s
+        nav(i, t);
+        go(scr, t + 0.05, "fade");
+        tl.to("#w" + (i - 1), { color: "rgba(255,255,255,0.78)", duration: 0.2 }, t);
+        tl.to("#w" + i, { color: "#7dd3fc", duration: 0.2 }, t);
+      });
+      stepIn("#c2s2", 13.5, "#c2s1");
+      tap(B(22), 67, 902); // back to Dashboard at 14.00s
+      nav(0, B(22));
+      tl.set("#dashScroll", { y: 0 }, B(22));
+      tl.set("#cUp", { autoAlpha: 0 }, B(22));
+      go("scrDash", B(22) + 0.05, "fade");
+      tl.to("#w3", { color: "rgba(255,255,255,0.78)", duration: 0.2 }, B(22));
+      tl.to("#w0", { color: "#7dd3fc", duration: 0.2 }, B(22));
+      tl.to("#phoneWrap", { scale: 1, y: 0, duration: 0.8, ease: "power3.inOut" }, 14.55);
+      chapterOut("ch2", 15.15);
+
+      // ════ S4 · Password 15.50 – 21.99 ════
+      chapterIn("ch3", B(25)); // beat-grid: 15.50s
+      chipOn(3, B(25));
+      stepIn("#c3s1", 15.85);
+      tap(B(27), 274, 77); // gear, 16.50s
+      go("scrSettings", B(27) + 0.12, "push");
+      nav(-1, B(27) + 0.12);
+      tl.to("#setScroll", { y: -934, duration: 1.0, ease: "power2.inOut" }, 17.2);
+      tl.set("#setHero, #setGuide", { autoAlpha: 0 }, 18.25);
+      stepIn("#c3s2", 17.45, "#c3s1");
+      ringOn("#hlPwd", 18.2, 3.4);
+      tap(B(32), 226, 734); // Send Confirmation Email, 18.99s
+      tl.to("#pwB1", { opacity: 0, duration: 0.12 }, B(32));
+      tl.to("#pwB2", { opacity: 1, duration: 0.12 }, B(32));
+      tl.to("#pwSpin", { rotation: 720, duration: 1.0, ease: "none" }, B(32));
+      stepIn("#c3s3", 19.1, "#c3s2");
+      // beat-locked: 20.02s strong cue — the confirmation lands
+      tl.to("#pwB2", { opacity: 0, duration: 0.15 }, 20.02);
+      tl.to("#pwB3", { opacity: 1, duration: 0.15 }, 20.02);
+      tl.to("#pwMove", { y: 80, duration: 0.3, ease: "power2.out" }, 20.02);
+      tl.to("#pwAlert", { opacity: 1, duration: 0.3, ease: "power1.out" }, 20.1);
+      tl.fromTo("#toast", { y: -130, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, ease: "back.out(1.3)", immediateRender: false }, 20.02);
+      chapterOut("ch3", 21.64);
+
+      // ════ S5 · Shift Roster 21.99 – 29.48 ════
+      chapterIn("ch4", B(38)); // beat-grid: 21.99s
+      chipOn(4, B(38));
+      tl.to("#toast", { y: -130, opacity: 0, duration: 0.3, ease: "power2.in" }, 21.95);
+      stepIn("#c4s1", 22.35);
+      tap(B(39), 279, 902); // Shift Roster tab from Settings, 22.49s
+      tl.set("#navTrack", { xPercent: 200 }, B(39));
+      nav(2, B(39));
+      go("scrRoster", B(39) + 0.05, "fade");
+      tap(B(41), 316.3, 165); // Thu 1 Oct, 23.49s
+      tl.to("#daySel", { x: 225.7, duration: 0.35, ease: "power3.out" }, B(41));
+      tl.to("#d3 .dw, #d3 .dm", { color: "#56657c", duration: 0.2 }, B(41));
+      tl.to("#d3 .dn", { color: "#0f172a", duration: 0.2 }, B(41));
+      tl.to("#d3 .todaydot", { backgroundColor: "#174ab0", duration: 0.2 }, B(41));
+      tl.to("#d5 .dw, #d5 .dm", { color: "rgba(255,255,255,0.9)", duration: 0.2 }, B(41) + 0.1);
+      tl.to("#d5 .dn", { color: "#ffffff", duration: 0.2 }, B(41) + 0.1);
+      tl.to("#calA", { opacity: 0, duration: 0.15 }, B(41) + 0.1);
+      tl.to("#calB", { opacity: 1, duration: 0.15 }, B(41) + 0.15);
+      tl.to("#todayBtn", { backgroundColor: "#ffffff", color: "#0f172a", borderColor: "#d8dee8", duration: 0.2 }, B(41) + 0.1);
+      ["M", "A", "N"].forEach((s) => {
+        tl.to("#tm" + s + "1", { opacity: 0, duration: 0.15 }, B(41) + 0.12);
+        tl.to("#tm" + s + "2", { opacity: 1, duration: 0.15 }, B(41) + 0.17);
+      });
+      tl.to("#pvA", { opacity: 0, duration: 0.2 }, B(41) + 0.12);
+      tl.to("#pvB", { opacity: 1, duration: 0.25 }, B(41) + 0.17);
+      stepIn("#c4s2", 24.4, "#c4s1");
+      ringOn("#hlCal", 24.55, 1.5);
+      stepIn("#c4s3", 26.3, "#c4s2");
+      tap(B(48), 366.7, 349); // Night, 26.98s
+      tl.to("#shiftSel", { x: 281.33, duration: 0.4, ease: "power3.out" }, B(48));
+      tl.to("#stM", { backgroundColor: "#f1f5f9", color: "#475569", duration: 0.2 }, B(48));
+      tl.to("#stN", { backgroundColor: "#174ab0", color: "#ffffff", duration: 0.2 }, B(48) + 0.1);
+      tl.to("#pvB", { opacity: 0, duration: 0.2 }, B(48) + 0.1);
+      tl.to("#pvC", { opacity: 1, duration: 0.25 }, B(48) + 0.15);
+      ringOn("#hlYou", 27.55, 1.55);
+      chapterOut("ch4", 29.13);
+
+      // ════ S6 · Leave & Comp-Off 29.48 – 36.96 ════
+      chapterIn("ch5", B(53)); // beat-grid: 29.48s
+      chipOn(5, B(53));
+      go("scrDash", B(53) + 0.02, "fade");
+      nav(0, B(53) + 0.02);
+      stepIn("#c5s1", 29.8);
+      tap(B(55), 128, 702); // Leave Overview tile, 30.47s
+      go("scrLeave", B(55) + 0.12, "push");
+      nav(-1, B(55) + 0.12);
+      tl.fromTo("#scrLeave .bt", { y: 22, opacity: 0 }, { y: 0, opacity: 1, duration: 0.4, ease: "power3.out", stagger: 0.14, immediateRender: false }, 31.0);
+      stepIn("#c5s2", 31.45, "#c5s1");
+      ringOn("#hlTiles", 31.7, 0.9);
+      ringOn("#hlComp", 32.7, 1.1);
+      stepIn("#c5s3", 33.5, "#c5s2");
+      tl.to("#leaveScroll", { y: -380, duration: 0.75, ease: "power2.inOut" }, 33.6);
+      tl.set("#lr2, #lr3", { autoAlpha: 1 }, 33.6);
+      ringOn("#hlLedger", 34.35, 2.1);
+      chapterOut("ch5", 36.61);
+
+      // ════ S7 · License status 36.96 – 43.45 ════
+      chapterIn("ch6", B(68)); // beat-grid: 36.96s
+      chipOn(6, B(68));
+      go("scrDash", B(68) + 0.02, "fade");
+      nav(0, B(68) + 0.02);
+      stepIn("#c6s1", 37.3);
+      tap(B(70), 324, 702); // License Status tile, 37.96s
+      go("scrLicense", B(70) + 0.12, "push");
+      nav(-1, B(70) + 0.12);
+      tl.fromTo("#scrLicense .mc", { y: 16, opacity: 0 }, { y: 0, opacity: 1, duration: 0.35, ease: "power3.out", stagger: 0.09, immediateRender: false }, 38.45);
+      tl.fromTo("#scrLicense .ready", { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.45, ease: "power3.out", immediateRender: false }, 38.8);
+      stepIn("#c6s2", 38.95, "#c6s1");
+      ringOn("#hlReady", 39.25, 1.4);
+      stepIn("#c6s3", 40.75, "#c6s2");
+      tl.set("#wlList", { autoAlpha: 1 }, 40.75);
+      tl.to("#licScroll", { y: -720, duration: 0.8, ease: "power2.inOut" }, 40.75);
+      tl.set("#licHero", { autoAlpha: 0 }, 41.6);
+      ringOn("#hlWatch", 41.55, 1.55);
+      chapterOut("ch6", 43.1);
+
+      // ════ S8 · Outro 43.45 – 47.0 ════
+      tl.to("#rc6", { ...chipDone, duration: 0.3 }, 43.45);
+      tl.to("#rc6 .num", { opacity: 0, duration: 0.2 }, 43.45);
+      tl.fromTo("#rc6 .chk", { opacity: 0, scale: 0.4 }, { opacity: 1, scale: 1, duration: 0.35, ease: "back.out(2.5)", immediateRender: false }, 43.45);
+      tl.to("#phoneWrap", { y: 260, opacity: 0, scale: 0.92, duration: 0.6, ease: "power3.in" }, 43.3);
+      tl.to("#brandLogo, #brandWords", { opacity: 0, duration: 0.35 }, 43.3);
+      tl.to("#rail", { y: 1200, duration: 0.8, ease: "power3.inOut" }, 43.55);
+      tl.fromTo("#endLine", { y: 40, opacity: 0 }, { y: 0, opacity: 1, duration: 0.7, ease: "expo.out", immediateRender: false }, 43.65);
+      // beat-grid: logo lands on 44.45s
+      tl.fromTo("#endLogo", { opacity: 0, scale: 0.6, y: 20 }, { opacity: 1, scale: 1, y: 0, duration: 0.6, ease: "back.out(1.6)", immediateRender: false }, B(83) - 0.1);
+      tl.fromTo("#endSub", { y: 20, opacity: 0 }, { y: 0, opacity: 1, duration: 0.5, ease: "power3.out", immediateRender: false }, 44.85);
+
+      // ════ Music ════
+      tl.fromTo("#bgm", { volume: 0 }, { volume: 0.3, duration: 0.6, ease: "none", immediateRender: false }, 0);
+      tl.to("#bgm", { volume: 0, duration: 1.5, ease: "power1.in" }, 45.5);
+
+      window.__timelines["main"] = tl;
+    </script>
+  </body>
+</html>

@@ -125,7 +125,7 @@ export default function StressAllowanceRecovery() {
         [extract],
     );
 
-    const { evaluation, isLoading, isFetching, error, refetch } = useSarc({ period, performed });
+    const { data: sources, evaluation, isLoading, isFetching, error, refetch } = useSarc({ period, performed });
     const runs = useSarcRuns();
     const saveRun = useSaveSarcRun();
 
@@ -160,6 +160,19 @@ export default function StressAllowanceRecovery() {
         () => new Map((evaluation?.rows ?? []).map((row) => [row.empId, row])),
         [evaluation],
     );
+
+    // Findings can include extract employees missing from the roster.
+    const employeeNames = useMemo(() => {
+        const names = new Map<string, string>();
+        const addName = (id: string, name?: string | null) => {
+            const trimmed = name?.trim();
+            if (trimmed && trimmed !== id) names.set(id, trimmed);
+        };
+        for (const row of extract?.rows ?? []) addName(row.empId, row.name);
+        for (const [id, meta] of sources?.metadata ?? []) addName(id, meta.name);
+        for (const row of rowById.values()) addName(row.empId, row.name);
+        return names;
+    }, [extract, sources, rowById]);
 
     function hideEmployee(empId: string) {
         setHiddenEmpIds((current) => new Set([...current, empId]));
@@ -512,7 +525,7 @@ export default function StressAllowanceRecovery() {
                 </div>
 
                 {/* Findings -------------------------------------------------------- */}
-                {evaluation && <SarcFindingsPanel findings={evaluation.findings} />}
+                {evaluation && <SarcFindingsPanel findings={evaluation.findings} employeeNames={employeeNames} />}
 
                 {/* Summary --------------------------------------------------------- */}
                 {summary && (

@@ -1,5 +1,6 @@
+import { accountKey, record, reserve, sentryEnabled } from "./monitoring";
 type SentryModule = typeof import('@sentry/react');
-type SentryScopeCallback = Parameters<SentryModule['withScope']>[0];
+type SentryScopeCallback = (scope: import('@sentry/react').Scope) => void;
 type SentryUser = Parameters<SentryModule['setUser']>[0];
 type SentryCaptureContext = Parameters<SentryModule['captureException']>[1];
 type SentrySeverityLevel = Parameters<SentryModule['captureMessage']>[1];
@@ -7,38 +8,6 @@ type SentrySeverityLevel = Parameters<SentryModule['captureMessage']>[1];
 const SENTRY_DSN = import.meta.env.VITE_SENTRY_DSN as string | undefined;
 let sentryModulePromise: Promise<SentryModule | null> | null = null;
 let sentryInitPromise: Promise<SentryModule | null> | null = null;
-
-// PII field names to strip from event data
-const PII_KEYS = /aadhaar|salary|phone|mobile|email|password|token|authorization|secret|ssn/i;
-
-function scrubPII(obj: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
-  if (!obj || typeof obj !== 'object') return obj;
-  const cleaned: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(obj)) {
-    if (PII_KEYS.test(key)) {
-      cleaned[key] = '[REDACTED]';
-    } else if (value && typeof value === 'object' && !Array.isArray(value)) {
-      cleaned[key] = scrubPII(value as Record<string, unknown>);
-    } else {
-      cleaned[key] = value;
-    }
-  }
-  return cleaned;
-}
-
-// Routes worth tracing — everything else is dropped
-const TRACED_ROUTE_PATTERNS = [
-  '/supervisor/roster',
-  '/supervisor/leave',
-  '/supervisor/duty-exchange',
-  '/supervisor/daily-roster',
-  '/employee/leave',
-  '/employee/roster',
-  '/employee/duty-exchange',
-  '/wso/roster',
-  '/wso/duty-exchange',
-  '/atc/',
-];
 
 // Errors to ignore — high volume, low signal
 const IGNORED_ERROR_PATTERNS = [
@@ -54,7 +23,7 @@ const IGNORED_ERROR_PATTERNS = [
 ];
 
 async function loadSentryModule(): Promise<SentryModule | null> {
-  if (!SENTRY_DSN) return null;
+  if (!sentryEnabled || !SENTRY_DSN) return null;
   if (sentryModulePromise) return sentryModulePromise;
 
   sentryModulePromise = import('@sentry/react')
@@ -71,7 +40,7 @@ async function loadSentryModule(): Promise<SentryModule | null> {
 }
 
 async function ensureSentryInitialized(): Promise<SentryModule | null> {
-  if (!SENTRY_DSN) return null;
+  if (!sentryEnabled || !SENTRY_DSN) return null;
   if (sentryInitPromise) return sentryInitPromise;
 
   sentryInitPromise = loadSentryModule()
@@ -85,60 +54,37 @@ async function ensureSentryInitialized(): Promise<SentryModule | null> {
         release: __APP_VERSION__,
         debug: import.meta.env.DEV,
 
-        tracesSampleRate: 0.1,
-        replaysSessionSampleRate: 0,
-        replaysOnErrorSampleRate: 1.0,
+        sendDefaultPii: false,
+        sendClientReports: false,
+        defaultIntegrations: false,
+        integrations: [SentrySdk.globalHandlersIntegration(), SentrySdk.dedupeIntegration()],
+        transportOptions: { fetchOptions: { referrerPolicy: "no-referrer", credentials: "omit" } },
+        async beforeSend(event) {
+          const exception = event.exception?.values?.[0];
+          const message = exception?.value || event.message || "";
+          if (IGNORED_ERROR_PATTERNS.some(pattern => pattern.test(message))) return null;
+          const status = Number(event.contexts?.response?.status_code);
+          if (status >= 400 && status < 500) return null;
 
-        integrations: [
-          SentrySdk.browserTracingIntegration(),
-          SentrySdk.replayIntegration({
-            maskAllText: true,
-            blockAllMedia: true,
-          }),
-        ],
-
-        beforeSend(event) {
-          const message = event.exception?.values?.[0]?.value || '';
-
-          if (IGNORED_ERROR_PATTERNS.some((pattern) => pattern.test(message))) {
-            return null;
-          }
-
-          const statusCode = (event.contexts?.response as Record<string, unknown>)?.status_code as number | undefined;
-          if (statusCode && statusCode >= 400 && statusCode < 500) {
-            return null;
-          }
-
-          if (event.extra) {
-            event.extra = scrubPII(event.extra as Record<string, unknown>);
-          }
-          if (event.breadcrumbs) {
-            for (const crumb of event.breadcrumbs) {
-              if (crumb.data) {
-                crumb.data = scrubPII(crumb.data as Record<string, unknown>);
-              }
-            }
-          }
-          if (event.request?.data && typeof event.request.data === 'object') {
-            event.request.data = scrubPII(event.request.data as Record<string, unknown>);
-          }
-
-          return event;
-        },
-
-        beforeSendTransaction(event) {
-          const name = event.transaction || '';
-          if (TRACED_ROUTE_PATTERNS.some((pattern) => name.includes(pattern))) {
-            return event;
-          }
-          return null;
-        },
-
-        beforeBreadcrumb(breadcrumb) {
-          if (breadcrumb.category === 'console' && breadcrumb.level === 'log') {
-            return null;
-          }
-          return breadcrumb;
+          // Rebuild from an allowlist. Never forward request bodies, breadcrumbs,
+          // free-form error messages, React props, URLs or application state.
+          const type = /^(Type|Range|Reference|Syntax|URI|Eval)?Error$/.test(exception?.type || "")
+            ? exception!.type! : "Error";
+          const critical = /^\[Critical\] [a-z_]{1,60}$/.test(message) ? message : undefined;
+          const frames = (exception?.stacktrace?.frames || []).flatMap(frame => {
+            const asset = frame.filename?.match(/\/assets\/[a-zA-Z0-9_.-]+\.js$/)?.[0];
+            return asset ? [{ filename: asset, lineno: frame.lineno, colno: frame.colno, in_app: true }] : [];
+          });
+          const last = frames[frames.length - 1];
+          if (!reserve("sentry", critical || [type, last?.filename, last?.lineno, last?.colno].join(":"))) return null;
+          record("error");
+          const id = event.user?.id ? await accountKey(String(event.user.id)).catch(() => undefined) : undefined;
+          return {
+            type: event.type, event_id: event.event_id, timestamp: event.timestamp, platform: "javascript",
+            release: event.release, environment: event.environment, level: event.level,
+            user: id ? { id } : undefined,
+            exception: { values: [{ type, value: critical || "Application error", stacktrace: { frames } }] },
+          };
         },
       });
 

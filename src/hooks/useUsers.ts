@@ -100,7 +100,7 @@ function buildMergedProfileDetails(
   };
 }
 
-async function enrichProfileRecord(data: Record<string, any>) {
+async function enrichProfileRecord<T extends Record<string, any>>(data: T) {
   const profileId = data.id as string;
   const trainingSelect = [
     "emp_id",
@@ -175,6 +175,39 @@ async function enrichProfileRecord(data: Record<string, any>) {
   };
 }
 
+export function useApproveUser() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (userId: string) => {
+      const { error } = await supabase
+        .from("user_roles")
+        .update({
+          approved: true,
+          approved_at: new Date().toISOString(),
+          approved_by: (await supabase.auth.getUser()).data.user?.id
+        })
+        .eq("user_id", userId);
+
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["users"] });
+      toast({
+        title: "User approved",
+        description: "User has been successfully approved.",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Error approving user",
+        description: error.message,
+        variant: "destructive",
+      });
+    },
+  });
+}
+
 export function useUsers() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
@@ -239,34 +272,7 @@ export function useUsers() {
     refetchOnWindowFocus: false,
   });
 
-  const approveUser = useMutation({
-    mutationFn: async (userId: string) => {
-      const { error } = await supabase
-        .from("user_roles")
-        .update({
-          approved: true,
-          approved_at: new Date().toISOString(),
-          approved_by: (await supabase.auth.getUser()).data.user?.id
-        })
-        .eq("user_id", userId);
-
-      if (error) throw error;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["users"] });
-      toast({
-        title: "User approved",
-        description: "User has been successfully approved.",
-      });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Error approving user",
-        description: error.message,
-        variant: "destructive",
-      });
-    },
-  });
+  const approveUser = useApproveUser();
 
   const deleteUser = useMutation({
     mutationFn: async (userId: string) => {
@@ -408,7 +414,7 @@ export function useUserProfile(userId?: string) {
         .single();
 
       if (error) throw error;
-      return enrichProfileRecord(data as Record<string, any>);
+      return enrichProfileRecord(data);
     },
     enabled: !!userId || undefined,
   });
@@ -431,7 +437,7 @@ export function useEmployeeProfileByCode(employeeCode?: string) {
       if (error) throw error;
       if (!data) return null;
 
-      return enrichProfileRecord(data as Record<string, any>);
+      return enrichProfileRecord(data);
     },
     enabled: !!employeeCode,
   });

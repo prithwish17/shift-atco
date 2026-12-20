@@ -123,7 +123,15 @@ Deno.serve(async () => {
             }
 
             const result = await res.json().catch(() => null);
-            console.log(`[process-cron-queue] ${claimed.job_name} succeeded in ${Date.now() - jobStart}ms`, result);
+            if (claimed.edge_function_name === "sync-roster") {
+                if (result?.status === "partial" || result?.message?.startsWith("Partial:")) {
+                    jobStatus = "partial";
+                    errorMessage = result.message;
+                } else if (result?.status !== "success") {
+                    throw new Error(result?.message ?? "Invalid roster response");
+                }
+            }
+            console.log(`[process-cron-queue] ${claimed.job_name} ${jobStatus} in ${Date.now() - jobStart}ms`);
         } catch (err) {
             jobStatus = "failed";
             const e = err as Error;
@@ -173,13 +181,15 @@ Deno.serve(async () => {
             .from("sync_jobs")
             .update({
                 last_run_at: new Date().toISOString(),
-                last_run_status: jobStatus === "completed" ? "success" : "error",
+                last_run_status: jobStatus === "completed" ? "success" : jobStatus === "partial" ? "partial" : "error",
                 updated_at: new Date().toISOString(),
             })
             .eq("job_name", claimed.job_name));
 
         // ── Step 7: Log to api_call_logs for admin run history ────────────────
-        await bestEffort("log to api_call_logs", adminClient
+        // The roster function already logs successful and partial runs with
+        // per-team detail. Preserve a queue log for timeouts and other failures.
+        if (claimed.edge_function_name !== "sync-roster" || jobStatus === "failed") await bestEffort("log to api_call_logs", adminClient
             .from("api_call_logs")
             .insert({
                 endpoint: `/functions/v1/${claimed.edge_function_name}`,

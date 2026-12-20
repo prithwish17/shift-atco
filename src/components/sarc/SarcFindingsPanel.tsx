@@ -24,7 +24,10 @@ const SEVERITY_STYLE: Record<PreflightSeverity, { icon: typeof Info; className: 
     info: { icon: Info, className: 'text-muted-foreground', label: 'For information' },
 };
 
-export function SarcFindingsPanel({ findings }: { findings: readonly PreflightFinding[] }) {
+export function SarcFindingsPanel({ findings, employeeNames }: {
+    findings: readonly PreflightFinding[];
+    employeeNames: ReadonlyMap<string, string>;
+}) {
     const [expanded, setExpanded] = useState<string | null>(null);
 
     if (findings.length === 0) {
@@ -84,9 +87,14 @@ export function SarcFindingsPanel({ findings }: { findings: readonly PreflightFi
                                                 {finding.empIds.length > 1 ? 's' : ''}
                                             </Button>
                                             {isOpen && (
-                                                <p className="mt-1 break-words font-mono text-xs text-muted-foreground">
-                                                    {finding.empIds.join(', ')}
-                                                </p>
+                                                <ul className="mt-2 grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                                                    {finding.empIds.map((id) => (
+                                                        <li key={id} className="flex gap-2">
+                                                            <span className="font-mono text-muted-foreground">{id}</span>
+                                                            <span className="break-words">{employeeNames.get(id)}</span>
+                                                        </li>
+                                                    ))}
+                                                </ul>
                                             )}
                                         </>
                                     )}

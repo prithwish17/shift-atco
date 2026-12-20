@@ -1,8 +1,8 @@
-import React, { useMemo, useState, useEffect } from "react";
+import { BaTestBanner } from "@/components/dashboard/BaTestBanner";
+import { Board, DonutRing, Pill } from "@/components/dashboard/Board";
+import React, { useMemo } from "react";
 import { DashboardLayout } from "@/components/DashboardLayout";
-import { Calendar, CalendarDays, FileText, Clock, Shield, Users, AlertTriangle, CheckCircle, Award, Mail, Waves, Phone, MapPin, Hash, ChevronRight, ArrowLeftRight, FlaskConical, X, Cake, Briefcase } from "lucide-react";
-import { useQuery } from "@tanstack/react-query";
-import { supabase } from "@/integrations/supabase/client";
+import { Calendar, CalendarDays, FileText, Clock, Shield, Users, AlertTriangle, CheckCircle, Award, Mail, Waves, Phone, MapPin, Hash, ArrowLeftRight, Cake, Briefcase } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserProfile } from "@/hooks/useUsers";
@@ -219,16 +219,6 @@ export default function EmployeeDashboard() {
   const { user, userRole } = useAuth();
   const { profile, isLoading: profileLoading } = useUserProfile(user?.id);
   const currentYear = new Date().getFullYear();
-  const [isBaBannerDismissed, setIsBaBannerDismissed] = useState(false);
-
-  // Check localStorage for banner dismissal (resets daily)
-  useEffect(() => {
-    const today = format(new Date(), "yyyy-MM-dd");
-    const dismissedDate = localStorage.getItem("ba-test-banner-dismissed");
-    if (dismissedDate === today) {
-      setIsBaBannerDismissed(true);
-    }
-  }, []);
   const currentMonthStart = format(startOfMonth(new Date()), "yyyy-MM-dd");
   const currentMonthEnd = format(endOfMonth(new Date()), "yyyy-MM-dd");
 
@@ -275,72 +265,6 @@ export default function EmployeeDashboard() {
       return isPendingPartner || isPendingOther;
     });
   }, [myExchanges, user?.id]);
-
-  // ── BA Test selection check (time-aware banner) ────────────────────────────
-  // Query all today's BA test entries (no expiry filter - page shows all)
-  const { data: baTestRows = [] } = useQuery({
-    queryKey: ["ba-test-list-dashboard"],
-    queryFn: async () => {
-      const { data } = await (supabase as any)
-        .from("ba_test_list")
-        .select("employee_code, employee_name, shift, list_type")
-        .eq("test_date", format(new Date(), "yyyy-MM-dd"));
-      return (data ?? []) as {
-        employee_code: string | null;
-        employee_name: string;
-        shift: string | null;
-        list_type: string | null;
-      }[];
-    },
-    // The banner's cutoffs move on a 30-minute grid, so minute-by-minute polling
-    // only cost every employee a request a minute.
-    staleTime: 5 * 60 * 1000,
-    refetchInterval: 5 * 60 * 1000,
-    enabled: !!profile,
-  });
-
-  /** This employee's row on today's BA list, regardless of the banner cutoff. */
-  const myBaTestEntry = useMemo(() => {
-    if (!profile || baTestRows.length === 0) return null;
-
-    const myCode = String(profile.employee_id ?? "").trim().toLowerCase();
-    const myName = String(profile.full_name ?? "").trim().toLowerCase();
-    const mine = baTestRows.filter(r =>
-      (myCode && String(r.employee_code ?? "").trim().toLowerCase() === myCode) ||
-      (myName && String(r.employee_name ?? "").trim().toLowerCase() === myName)
-    );
-    if (mine.length === 0) return null;
-
-    // A main-list selection outranks a standby one: the compulsory test is the
-    // thing the employee has to act on.
-    return mine.find(r => String(r.list_type ?? "MAIN").toUpperCase() !== "STANDBY") ?? mine[0];
-  }, [baTestRows, profile]);
-
-  const baTestAlert = useMemo(() => {
-    const match = myBaTestEntry;
-    if (!match) return null;
-
-    // Time-aware visibility: hide banner after shift cutoff (IST)
-    const now = new Date();
-    const istOffset = 5.5 * 60 * 60 * 1000;
-    const istNow = new Date(now.getTime() + istOffset);
-    const istHour = istNow.getUTCHours();
-    const istMin = istNow.getUTCMinutes();
-    const istTimeMinutes = istHour * 60 + istMin;
-
-    const shift = (match.shift ?? "").toUpperCase();
-    let cutoffMinutes: number;
-    if (shift.includes("MORNING")) cutoffMinutes = 7 * 60 + 30; // 07:30
-    else if (shift.includes("AFTERNOON")) cutoffMinutes = 13 * 60 + 30; // 13:30
-    else if (shift.includes("NIGHT")) cutoffMinutes = 19 * 60 + 30; // 19:30
-    else if (shift.includes("GENERAL")) cutoffMinutes = 10 * 60 + 45; // 10:45
-    else return match; // Unknown shift - always show
-
-    // Hide banner after cutoff
-    if (istTimeMinutes >= cutoffMinutes) return null;
-    return match;
-  }, [myBaTestEntry]);
-
 
   // 2-day roster + schedule lookup
   const now = new Date();
@@ -481,12 +405,6 @@ export default function EmployeeDashboard() {
     slate: "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300",
   }[licenseTone];
 
-  const handleDismissBaBanner = () => {
-    const today = format(new Date(), "yyyy-MM-dd");
-    localStorage.setItem("ba-test-banner-dismissed", today);
-    setIsBaBannerDismissed(true);
-  };
-
   const activeRatings = licenseHealth.ratings.filter((r) => r.isActive);
 
   /** Days until the next birthday (0 = today), or null without a valid date of birth. */
@@ -619,55 +537,7 @@ export default function EmployeeDashboard() {
         {/* ─── Announcements from supervisors and admins ─── */}
         <AnnouncementBanner />
 
-        {/* ─── BA Test Alert Banner (time-aware, dismissible) ─── */}
-        {baTestAlert && !isBaBannerDismissed && (() => {
-          const isStandby = String(baTestAlert.list_type ?? "MAIN").toUpperCase() === "STANDBY";
-          const shiftLabel = baTestAlert.shift ? `${baTestAlert.shift} Shift` : "Today";
-          const tone = isStandby
-            ? {
-                wrap:    "border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/20",
-                bubble:  "bg-amber-100 dark:bg-amber-800/50",
-                icon:    "text-amber-600 dark:text-amber-400",
-                title:   "text-amber-800 dark:text-amber-200",
-                body:    "text-amber-700 dark:text-amber-300",
-                dismiss: "hover:bg-amber-200 dark:hover:bg-amber-800/50",
-              }
-            : {
-                wrap:    "border-red-300 bg-red-50 dark:border-red-800 dark:bg-red-900/20",
-                bubble:  "bg-red-100 dark:bg-red-800/50",
-                icon:    "text-red-600 dark:text-red-400",
-                title:   "text-red-800 dark:text-red-200",
-                body:    "text-red-700 dark:text-red-300",
-                dismiss: "hover:bg-red-200 dark:hover:bg-red-800/50",
-              };
-
-          return (
-            <div className={`rounded-xl border p-4 md:p-5 relative ${tone.wrap}`}>
-              <div className="flex items-start gap-3">
-                <div className={`size-9 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${tone.bubble}`}>
-                  <FlaskConical className={`size-4 ${tone.icon}`} />
-                </div>
-                <div className="flex-1 min-w-0 pr-8">
-                  <p className={`text-sm font-semibold ${tone.title}`}>
-                    {isStandby ? "BA Test Standby" : "Mandatory BA Test"} — {shiftLabel}
-                  </p>
-                  <p className={`mt-1 text-sm leading-snug ${tone.body}`}>
-                    {isStandby
-                      ? "You are on the standby list for today's Breath Analyzer (BA) test. Kindly remain available — you will be tested only if someone on the main list is unavailable."
-                      : "You have been selected for today's mandatory Breath Analyzer (BA) test. Kindly report to the testing station prior to commencing your shift."}
-                  </p>
-                </div>
-                <button
-                  onClick={handleDismissBaBanner}
-                  className={`absolute top-3 right-3 size-6 flex items-center justify-center rounded-md transition-colors ${tone.dismiss}`}
-                  aria-label="Dismiss BA test alert"
-                >
-                  <X className={`size-4 ${tone.icon}`} />
-                </button>
-              </div>
-            </div>
-          );
-        })()}
+        <BaTestBanner />
 
         {/* ─── Pending Duty Exchange Banner ─── */}
         {pendingExchanges.length > 0 && (
@@ -1245,133 +1115,5 @@ export default function EmployeeDashboard() {
       </div>
 
     </DashboardLayout>
-  );
-}
-
-const PILL_TONES = {
-  green: "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400",
-  amber: "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400",
-  red: "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400",
-  blue: "bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400",
-  yellow: "bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400",
-  orange: "bg-orange-100 text-orange-700 dark:bg-orange-900/30 dark:text-orange-400",
-  lime: "bg-lime-100 text-lime-700 dark:bg-lime-900/30 dark:text-lime-400",
-  slate: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300",
-} as const;
-
-type PillTone = keyof typeof PILL_TONES;
-
-/** The dashboard's small rounded status pill. */
-function Pill({ tone, children }: { tone: PillTone; children: React.ReactNode }) {
-  return (
-    <span className={cn("inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium", PILL_TONES[tone])}>
-      {children}
-    </span>
-  );
-}
-
-/**
- * One dashboard board: the app's white rounded card with a small icon header.
- * With `to`, the whole board is a link to its page.  Every board shares this
- * shell so their padding, header and type sizes stay identical, mobile and up.
- */
-function Board({
-  title,
-  subtitle,
-  icon,
-  iconClass,
-  to,
-  extra,
-  children,
-}: {
-  title: React.ReactNode;
-  subtitle?: React.ReactNode;
-  icon: React.ReactNode;
-  iconClass: string;
-  to?: string;
-  extra?: React.ReactNode;
-  children?: React.ReactNode;
-}) {
-  const body = (
-    <div
-      className={cn(
-        "h-full rounded-xl border border-gray-200 bg-white p-4 shadow-sm dark:border-gray-700 dark:bg-gray-900 md:p-5",
-        to && "transition-all duration-200 group-hover:border-gray-300 group-hover:shadow-md dark:group-hover:border-gray-600",
-      )}
-    >
-      <div className={cn("flex items-center justify-between gap-3", children ? "mb-3 md:mb-4" : "")}>
-        <div className="flex min-w-0 items-center gap-2.5">
-          <div className={cn("flex size-8 shrink-0 items-center justify-center rounded-full [&_svg]:size-4", iconClass)}>{icon}</div>
-          <div className="min-w-0">
-            <h2 className="truncate text-sm font-semibold text-gray-900 dark:text-gray-100 md:text-base">{title}</h2>
-            {subtitle ? <p className="truncate text-[11px] text-gray-500 dark:text-gray-400 md:text-xs">{subtitle}</p> : null}
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          {extra}
-          {to ? (
-            <ChevronRight className="size-4 text-gray-400 transition-transform group-hover:translate-x-0.5 dark:text-gray-500" />
-          ) : null}
-        </div>
-      </div>
-      {children}
-    </div>
-  );
-
-  if (!to) return body;
-  return (
-    <Link
-      to={to}
-      className="group block h-full rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-2 dark:focus-visible:ring-offset-gray-950"
-    >
-      {body}
-    </Link>
-  );
-}
-
-/**
- * A donut ring: coloured segments laid end to end over a grey track, with the
- * figure in the middle.  The circle's circumference is 100, so a segment's
- * dash length is simply its share of the total in percent.
- */
-function DonutRing({
-  total,
-  segments,
-  label,
-  children,
-}: {
-  total: number;
-  segments: { value: number; className: string }[];
-  label: string;
-  children: React.ReactNode;
-}) {
-  let offset = 0;
-  return (
-    <div className="relative size-[72px] md:size-24" role="img" aria-label={label}>
-      <svg viewBox="0 0 36 36" className="size-full -rotate-90">
-        <circle cx="18" cy="18" r="15.915" fill="none" strokeWidth="3.5" className="stroke-gray-100 dark:stroke-gray-800" />
-        {total > 0 &&
-          segments.map((segment, index) => {
-            const share = Math.max(0, Math.min(100, (segment.value / total) * 100));
-            const circle = share > 0 ? (
-              <circle
-                key={index}
-                cx="18"
-                cy="18"
-                r="15.915"
-                fill="none"
-                strokeWidth="3.5"
-                strokeLinecap={share >= 100 ? "butt" : "round"}
-                strokeDasharray={`${share} ${100 - share}`}
-                strokeDashoffset={-offset}
-                className={cn("transition-[stroke-dasharray] duration-500", segment.className)}
-              />
-            ) : null;
-            offset += share;
-            return circle;
-          })}
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">{children}</div>
-    </div>
   );
 }

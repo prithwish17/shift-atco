@@ -17,7 +17,6 @@ import { addDays, format, parseISO } from "date-fns";
 import { isOpeCode } from "@/lib/dutyConfig";
 import type { SummaryScheduleMember } from "@/lib/supervisorAvailability";
 import {
-  buildCoverageBase,
   cellKey,
   coverageShortfalls,
   groupsOf,
@@ -36,6 +35,7 @@ import type { LedgerEntry } from "./types";
 
 export type StrategyId =
   | "CALLIN_NIGHTOFF"
+  | "SHORT_CYCLE"
   | "SWAP_COUNTERPART"
   | "NIGHT_BREAK"
   | "EXTRA_DUTY"
@@ -45,6 +45,7 @@ export type StrategyId =
 
 export const STRATEGY_LABEL: Record<StrategyId, string> = {
   CALLIN_NIGHTOFF: "Night-off call-in",
+  SHORT_CYCLE: "Afternoon to Night · four-day cycle",
   SWAP_COUNTERPART: "Counterpart swap",
   NIGHT_BREAK: "Night-break",
   EXTRA_DUTY: "Extra duty (OPE)",
@@ -62,7 +63,7 @@ export const STRATEGY_LABEL: Record<StrategyId, string> = {
  * Clear-off sits below everything on every shift (compiled rules E2).
  */
 export const LADDER: Record<ShiftCode, Partial<Record<StrategyId, number>>> = {
-  N: { CALLIN_NIGHTOFF: 1, SWAP_COUNTERPART: 2, GENERAL: 3, CALLIN_REST: 4, CLEAR_OFF: 5 },
+  N: { CALLIN_NIGHTOFF: 1, SHORT_CYCLE: 2, SWAP_COUNTERPART: 2, GENERAL: 3, CALLIN_REST: 4, CLEAR_OFF: 5 },
   M: { SWAP_COUNTERPART: 1, NIGHT_BREAK: 2, EXTRA_DUTY: 3, GENERAL: 4, CALLIN_REST: 5, CLEAR_OFF: 6 },
   A: { SWAP_COUNTERPART: 1, NIGHT_BREAK: 2, EXTRA_DUTY: 3, GENERAL: 4, CALLIN_REST: 5, CLEAR_OFF: 6 },
 };
@@ -164,7 +165,10 @@ interface Proposal {
   note?: string;
 }
 
+export type SecondDuty = "AUTO" | "M" | "A";
+
 export interface ProposalContext {
+  secondDuty?: SecondDuty;
   /** Current head-count per (date, shift, group) — used to pick the night-break's second day. */
   base: Map<CellKey, number>;
   member: SummaryScheduleMember;
@@ -195,7 +199,7 @@ export function proposeOptions(
   });
 
   // Already on the shift, on leave, or unrostered — nothing to propose.
-  if (today.kind === "leave") return [];
+  if (today.kind === "leave" || today.kind === "none") return [];
   if (today.kind === "working" && today.shifts.includes(targetShift)) return [];
 
   const proposals: Proposal[] = [];
@@ -207,6 +211,21 @@ export function proposeOptions(
 
   if (today.kind === "working") {
     const counterpart = COUNTERPART[targetShift];
+
+    const codeAt = (offset: number) => tl.dutyByDate.get(iso(targetDate, offset))?.trim().toUpperCase();
+    if (targetShift === "N" && today.shifts.includes("A")) {
+      // Keep the preceding Morning and rejoin the published rotation after
+      // the replacement Afternoon. Never overwrite leave or compound duties.
+      if (codeAt(0) !== "A") return [];
+      if (codeAt(-1) === "M" || codeAt(1) === "N") {
+        if (codeAt(-1) !== "M" || codeAt(1) !== "N" || codeAt(2) !== "NO" || codeAt(3) !== "CO") return [];
+        return [{
+          strategy: "SHORT_CYCLE",
+          mutations: ["N", "NO", "CO", "A"].map((code, offset) => at(iso(targetDate, offset), code)),
+          note: "Morning → Night → Night off → Clear off → Afternoon. The original roster resumes the next day.",
+        }];
+      }
+    }
 
     if (today.shifts.includes(counterpart)) {
       // Straight swap onto the target shift.
@@ -220,10 +239,10 @@ export function proposeOptions(
     }
 
     // Break a night to fill a day shift: work the night day and the night-off day,
-    // leaving the clear-off intact. Requires a rest day on D+1 to consume.
-    if (targetShift !== "N" && today.shifts.includes("N")) {
+    // leaving the clear-off intact. Only a plain Night off can become the second duty.
+    if (targetShift !== "N" && current?.trim().toUpperCase() === "N") {
       const nextDay = iso(targetDate, 1);
-      if (classifyDuty(tl.dutyByDate.get(nextDay)).kind === "off") {
+      if (codeAt(1) === "NO") {
         const secondShift = pickSecondDayShift(ctx, nextDay, targetShift);
         const relievesBothDays = secondShift.short;
         proposals.push({
@@ -273,6 +292,9 @@ function pickSecondDayShift(
   const isShort = (shift: ShiftCode) =>
     groups.some((g) => (ctx.base.get(cellKey(date, shift, g)) ?? 0) < requiredFor(g, shift));
 
+  if (ctx.secondDuty && ctx.secondDuty !== "AUTO") {
+    return { shift: ctx.secondDuty, short: isShort(ctx.secondDuty) };
+  }
   if (isShort(targetShift)) return { shift: targetShift, short: true };
   const other: ShiftCode = targetShift === "M" ? "A" : "M";
   if (isShort(other)) return { shift: other, short: true };
@@ -357,6 +379,7 @@ function softSignals(
 /* ── Option construction & ranking ────────────────────────────────────────── */
 
 export interface BuildOptionsArgs {
+  secondDuty?: SecondDuty;
   timeline: EmployeeTimeline;
   member: SummaryScheduleMember;
   targetDate: string;
@@ -373,10 +396,11 @@ export function buildOptions({
   targetDate,
   targetShift,
   base,
+  secondDuty,
   fairness = EMPTY_FAIRNESS,
   asOf = new Date().toISOString().slice(0, 10),
 }: BuildOptionsArgs): CoverOption[] {
-  const proposals = proposeOptions(timeline, targetDate, targetShift, { base, member });
+  const proposals = proposeOptions(timeline, targetDate, targetShift, { base, member, secondDuty });
 
   return proposals.map((proposal) => {
     const validation = validatePlan(timeline, proposal.mutations);

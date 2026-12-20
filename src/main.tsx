@@ -1,26 +1,11 @@
 import { createRoot } from "react-dom/client";
-import posthog from "posthog-js";
-import { PostHogProvider } from "@posthog/react";
+import { startVitals } from "./lib/monitoring";
 import { initSentry } from "./lib/sentry";
 import App from "./App.tsx";
 import "./index.css";
 
-// Initialize PostHog manually to ensure accurate domain tracking and env metadata
-posthog.init(import.meta.env.VITE_PUBLIC_POSTHOG_PROJECT_TOKEN as string, {
-  api_host: (import.meta.env.VITE_PUBLIC_POSTHOG_HOST as string) || "https://us.i.posthog.com",
-  capture_pageview: true, // Let posthog-js handle pageviews directly
-});
-
-// Register global context for cleaner analytics
-posthog.register({
-  environment: import.meta.env.MODE,
-});
-
-createRoot(document.getElementById("root")!).render(
-  <PostHogProvider client={posthog}>
-    <App />
-  </PostHogProvider>
-);
+startVitals();
+createRoot(document.getElementById("root")!).render(<App />);
 
 // Load monitoring after the initial paint so the SDK is not part of the boot bundle.
 window.setTimeout(() => {

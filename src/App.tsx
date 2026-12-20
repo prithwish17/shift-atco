@@ -1,3 +1,4 @@
+import { Monitoring } from "./components/Monitoring";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
@@ -304,6 +305,7 @@ function App() {
             ) : null}
             <BrowserRouter>
               <AuthProvider>
+                <Monitoring />
                 <PWAOnboardingProvider>
                   <PWAOnboardingBanner />
                   <Suspense fallback={<RouteLoader />}>

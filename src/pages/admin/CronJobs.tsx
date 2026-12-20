@@ -53,7 +53,7 @@ interface QueueEntry {
     job_name: string;
     edge_function_name: string;
     payload: Record<string, unknown>;
-    status: "pending" | "running" | "completed" | "failed" | "cancelled";
+    status: "pending" | "running" | "completed" | "partial" | "failed" | "cancelled";
     priority: number;
     queued_at: string;
     started_at: string | null;
@@ -68,7 +68,7 @@ interface CronHealth {
     cron_schedule: string | null;
     is_active: boolean | null;
     is_registered: boolean;
-    health_status: "healthy" | "missed" | "failed" | "stale" | "disabled" | "not_registered";
+    health_status: "healthy" | "partial" | "missed" | "failed" | "stale" | "disabled" | "not_registered";
     last_run_at: string | null;
     last_run_status: string | null;
     last_queue_status: string | null;
@@ -240,7 +240,7 @@ function GroupCard({
     const lastRun = jobs
         .filter((j) => j.last_run_at)
         .sort((a, b) => new Date(b.last_run_at!).getTime() - new Date(a.last_run_at!).getTime())[0];
-    const hasError = jobs.some((j) => j.last_run_status === "error");
+    const hasError = jobs.some((j) => j.last_run_status === "error" || j.last_run_status === "partial");
 
     const schedSummary = useMemo(() => {
         const times = jobs
@@ -441,6 +441,7 @@ function JobRow({
                     <span className="font-mono text-xs truncate">{job.job_name}</span>
                     <span className="text-xs text-muted-foreground whitespace-nowrap">{istTimeString(job.cron_schedule)} IST</span>
                     {job.last_run_status === "success" && <CheckCircle2 className="h-3 w-3 text-emerald-500 flex-shrink-0" />}
+                    {job.last_run_status === "partial" && <AlertTriangle aria-label="Partial sync" className="h-3 w-3 text-amber-500 flex-shrink-0" />}
                     {job.last_run_status === "error" && <XCircle className="h-3 w-3 text-red-500 flex-shrink-0" />}
                     {health && (
                         <Badge variant={healthBadgeVariant(health.health_status)} className="h-4 px-1.5 text-[10px]">
@@ -536,7 +537,7 @@ export default function CronJobs() {
             const { data, error } = await dynamicSupabase
                 .from("cron_job_queue")
                 .select("*")
-                .in("status", ["pending", "running", "failed", "completed"])
+                .in("status", ["pending", "running", "failed", "partial", "completed"])
                 .order("queued_at", { ascending: false })
                 .limit(60);
             if (error) throw error;
@@ -660,6 +661,7 @@ export default function CronJobs() {
     const pendingQueue = queue.filter((q) => q.status === "pending").length;
     const runningQueue = queue.filter((q) => q.status === "running").length;
     const lastSuccess  = logs.find((l) => l.status === "success");
+    const lastPartial  = logs.find((l) => l.status === "partial");
     const lastError    = logs.find((l) => l.status === "error");
     const healthByJob  = useMemo(() => new Map(healthRows.map((h) => [h.job_name, h])), [healthRows]);
     const unhealthyCount = healthRows.filter((h) =>
@@ -706,7 +708,7 @@ export default function CronJobs() {
                 </div>
 
                 {/* Summary strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
                     {[
                         { label: "Active Jobs",    value: isJobsLoading  ? "…" : `${totalActive}/${jobs.length}`,        icon: <CheckCircle2 className="h-4 w-4 text-emerald-500" /> },
                         {
@@ -716,6 +718,7 @@ export default function CronJobs() {
                         },
                         { label: "Queue Pending",  value: isQueueLoading ? "…" : String(pendingQueue + runningQueue),    icon: <List className="h-4 w-4 text-blue-500" /> },
                         { label: "Last Success",   value: isLogsLoading  ? "…" : lastSuccess ? formatDistanceToNow(new Date(lastSuccess.created_at), { addSuffix: true }) : "—",  icon: <CheckCircle2 className="h-4 w-4 text-emerald-500" /> },
+                        { label: "Last Partial",   value: isLogsLoading  ? "…" : lastPartial ? formatDistanceToNow(new Date(lastPartial.created_at), { addSuffix: true }) : "—", icon: <AlertTriangle className="h-4 w-4 text-amber-500" /> },
                         { label: "Last Error",     value: isLogsLoading  ? "…" : lastError ? formatDistanceToNow(new Date(lastError.created_at), { addSuffix: true }) : "—",      icon: <XCircle className="h-4 w-4 text-red-500" /> },
                     ].map(({ label, value, icon }) => (
                         <Card key={label} className="py-3">
@@ -1052,7 +1055,7 @@ export default function CronJobs() {
                                                         </td>
                                                         <td className="py-1.5 pr-3">
                                                             <Badge
-                                                                variant={log.status === "success" ? "default" : "destructive"}
+                                                                variant={log.status === "success" ? "default" : log.status === "partial" ? "outline" : "destructive"}
                                                                 className="text-[10px] h-4"
                                                             >
                                                                 {log.status}

@@ -115,7 +115,7 @@ function parseStack(stack: string): Array<{ filename: string; function: string; 
 
 export interface LogParams {
   endpoint:          string
-  status:            'success' | 'error'
+  status:            'success' | 'partial' | 'error'
   message:           string
   duration_ms:       number
   triggered_by:      string

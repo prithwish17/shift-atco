@@ -1,3 +1,4 @@
+import { addDays, differenceInCalendarDays, format, parseISO } from "date-fns";
 import { useQuery } from "@tanstack/react-query";
 
 import { buildNameIndex, findUniqueNameMatch, normalizeEmployeeMatchName } from "@/lib/nameMatching";
@@ -29,23 +30,41 @@ type ScheduleRow = {
   duty_description: string | null;
 };
 
-export async function fetchSupervisorScheduleMembers(startDate: string, endDate: string): Promise<SummaryScheduleMember[]> {
+// Keep keyset paging within each slice. Promise.all preserves date order and
+// rejects the entire read if any slice fails, so checks never see partial data.
+async function readSchedule(startDate: string, endDate: string, parallel: boolean) {
+  if (!parallel || !startDate || !endDate) return fetchScheduleRowsInRange<ScheduleRow>({ startDate, endDate });
+  const start = parseISO(startDate);
+  const days = differenceInCalendarDays(parseISO(endDate), start) + 1;
+  const width = Math.ceil(days / 3);
+  const dateAt = (offset: number) => format(addDays(start, offset), "yyyy-MM-dd");
+  const slices = [];
+  for (let offset = 0; offset < days; offset += width) {
+    slices.push(fetchScheduleRowsInRange<ScheduleRow>({
+      startDate: dateAt(offset),
+      endDate: dateAt(Math.min(offset + width, days) - 1),
+    }));
+  }
+  return (await Promise.all(slices)).flat();
+}
+
+export async function fetchSupervisorScheduleMembers(startDate: string, endDate: string, parallel = false): Promise<SummaryScheduleMember[]> {
   // Schedules, profiles and training records are independent reads, so they go
   // out together rather than in series.  The schedule read is keyset-paged (see
   // schedule-reads.ts) because OFFSET paging over this table crosses the 8s
   // statement timeout once enough history accumulates.
   const [allScheduleRows, profilesResult, trainingResult] = await Promise.all([
-    fetchScheduleRowsInRange<ScheduleRow>({ startDate, endDate }),
+    readSchedule(startDate, endDate, parallel),
 
     // Fetch ALL non-hidden profiles in parallel (no need to wait for schedule codes)
     supabase
       .from("profiles")
       .select("employee_id, full_name, designation, gender, current_shift")
-      .neq("is_hidden" as any, true),
+      .neq("is_hidden", true),
 
     // Fetch ALL training records in parallel
     supabase
-      .from("employee_training_records" as any)
+      .from("employee_training_records")
       .select("emp_id, highest_rating, rating_summary, instructor_validity, ojti"),
   ]);
 
@@ -102,10 +121,10 @@ export async function fetchSupervisorScheduleMembers(startDate: string, endDate:
     .filter((member): member is SummaryScheduleMember => Boolean(member));
 }
 
-export function useSupervisorScheduleMembers(startDate?: string, endDate?: string) {
+export function useSupervisorScheduleMembers(startDate?: string, endDate?: string, parallel = false) {
   return useQuery<SummaryScheduleMember[]>({
     queryKey: ["supervisor-schedule-members", startDate, endDate],
-    queryFn: async () => fetchSupervisorScheduleMembers(startDate || "", endDate || ""),
+    queryFn: async () => fetchSupervisorScheduleMembers(startDate || "", endDate || "", parallel),
     enabled: Boolean(startDate && endDate),
     staleTime: 60_000,
   });

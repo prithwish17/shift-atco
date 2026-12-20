@@ -52,6 +52,8 @@
 .rd-date { text-align: right; font-size: .86em; flex: none; }
 .rd-date b { font-weight: 550; }
 .rd-date div { margin-top: .1em; font-size: .85em; }
+.rd-location { display: flex; align-items: baseline; justify-content: flex-end; gap: .65em; }
+.rd-airport { color: var(--quiet); font-weight: 550; letter-spacing: .035em; }
 .rd-warning { color: var(--gold); display: block; font-size: .8em; }
 .rd-live { color: var(--mint); text-transform: uppercase; font-size: .64em; letter-spacing: .1em; }
 .rd-live::before {
@@ -74,6 +76,10 @@
   font-weight: 540;
 }
 .rd-stage small { color: var(--quiet); font-size: .73em; font-weight: 500; }
+.rd-stage .rd-person,
+.rd-status span,
+.rd-list > div { font-weight: 400; }
+.rd-command .rd-person { font-weight: 460; }
 .rd-command {
   flex: 1;
   justify-content: space-evenly;

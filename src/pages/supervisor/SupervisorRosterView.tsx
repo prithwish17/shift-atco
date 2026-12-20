@@ -1,13 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { eachDayOfInterval, addMonths, endOfMonth, format, startOfMonth } from "date-fns";
-import { Calendar, CalendarRange, ChevronLeft, ChevronRight, Search, Sparkles, Table2, X } from "lucide-react";
+import { useCallback, useDeferredValue, useMemo, useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { addMonths, parseISO, startOfMonth } from "date-fns";
+import { Calendar, CalendarRange, ChevronLeft, ChevronRight, Search, Table2 } from "lucide-react";
 
 import { DashboardLayout } from "@/components/DashboardLayout";
-import { ROSTER_COMING_SOON_MESSAGE } from "@/components/roster/RosterComingSoon";
-import { MobileZoomFrame } from "@/components/MobileZoomFrame";
 import RosterViewTable from "@/components/RosterViewTable";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -20,21 +17,12 @@ import {
 import { normalizeEmployeeMatchName } from "@/lib/nameMatching";
 import {
   SUPERVISOR_EMPTY_STATE_LARGE,
-  SUPERVISOR_MONTH_PILL,
-  SUPERVISOR_STATUS_BADGE_LOADING,
-  SUPERVISOR_STATUS_PANEL,
-  SUPERVISOR_STATUS_SHELL_ERROR,
-  SUPERVISOR_STATUS_SHELL_LOADING,
-  SUPERVISOR_STATUS_SUBPANEL,
-  SUPERVISOR_TOOLBAR_GROUP,
   SUPERVISOR_TOOLBAR_ICON_BUTTON,
-  SUPERVISOR_TOOLBAR_SHELL,
-  getSupervisorLegendTone,
 } from "@/lib/supervisorTableTheme";
 import { supabase } from "@/integrations/supabase/client";
-import { fetchLatestRosterMonth, fetchRosterRowsInRange } from "@/data-access/roster-reads";
+import { availabilityReportQuery } from "@/data-access/availabilityReport";
+import { useDashboardDate } from "@/hooks/useDashboardDate";
 import { buildRosterMatrix, SHIFT_NAME_TO_DUTY_CODE, SHIFT_ORDER, type RosterMatrixData, type RosterMatrixRow } from "@/lib/rosterMatrix";
-import { parseRosterDate, type RosterEntry } from "@/hooks/useRosters";
 import { getDutyShiftMatches, normalizeTeamKey, type TeamDutyCode } from "@/lib/teamDutyRotation";
 import { useNavigate } from "react-router-dom";
 import { getSufficiencyColor, type SummaryScheduleMember } from "@/lib/supervisorAvailability";
@@ -48,29 +36,6 @@ const SECTION_CONFIG = {
   normal: { label: "NORMAL DUTY", minRows: 0, rowType: "normal" as const },
   general: { label: "GENERAL DUTY", minRows: 0, rowType: "general" as const },
 };
-
-const SUMMARY_CATEGORIES = [
-  "AVAIL. ATCOs",
-  "HIGHEST RATING",
-  "RSR+UBN",
-  "RSR",
-  "ASR+RSR",
-  "ASR+APP",
-  "ACC-PLR",
-  "OCC+ACC-PLR",
-  "ADC+ACC-PLR",
-  "ACC-PLR+ACC-P",
-  "ADC+ACC-P",
-  "ACC-P+OCC",
-  "OCC",
-  "ADC/SMC",
-  "ALPHA",
-  "WSO",
-  "SAR TRAINED ATCOs",
-  "FEMALE ATCOs IN SHIFT",
-] as const;
-
-const MOBILE_ROSTER_SCALE = 0.65;
 
 const INSTRUCTOR_SECTOR_ROWS = [
   "INSTR ADC",
@@ -696,87 +661,51 @@ function buildSummaryRows(
   ];
 }
 
-// Minimum width (px) below which the roster table becomes harder to use
-const MIN_USEFUL_WIDTH = 800;
+const EMPTY_MEMBERS: SummaryScheduleMember[] = [];
 
 export default function SupervisorRosterView() {
   const navigate = useNavigate();
   const [search, setSearch] = useState("");
-  const [selectedDate, setSelectedDate] = useState("");
-  const [monthOffset, setMonthOffset] = useState(0);
-  const [windowTooSmall, setWindowTooSmall] = useState(() => window.innerWidth < MIN_USEFUL_WIDTH);
-  const [windowWarnDismissed, setWindowWarnDismissed] = useState(false);
+  const today = useDashboardDate();
+  const [month, setMonth] = useState<Date | null>(null);
+  const [pickedDate, setPickedDate] = useState("");
+  const [todayRequest, setTodayRequest] = useState(0);
+  const deferredSearch = useDeferredValue(search);
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  useEffect(() => {
-    const check = () => {
-      const tooSmall = window.innerWidth < MIN_USEFUL_WIDTH;
-      setWindowTooSmall(tooSmall);
-      if (!tooSmall) setWindowWarnDismissed(false);
-    };
-    window.addEventListener("resize", check);
-    return () => window.removeEventListener("resize", check);
-  }, []);
+  const currentMonth = useMemo(() => startOfMonth(parseISO(today)), [today]);
+  const targetMonthDate = month ?? currentMonth;
 
-  // The chart opens on the current month, but the roster for it may not be
-  // published yet.  Resolving the latest published month first (one indexed
-  // row) means the page lands on real data, and keeps the month arrows moving
-  // relative to a month that actually exists — previously they stepped away
-  // from today while the grid kept falling back to the last month with rows,
-  // so "next month" looked like it did nothing.
-  const { data: latestRosterMonth = null, isLoading: latestMonthLoading } = useQuery<string | null>({
-    queryKey: ["supervisor-roster-view", "latest-month"],
-    queryFn: fetchLatestRosterMonth,
-    staleTime: 5 * 60_000,
-  });
+  function changeMonth(offset: number) {
+    setMonth(addMonths(targetMonthDate, offset));
+    setPickedDate("");
+  }
 
-  const targetMonthDate = useMemo(() => {
-    const thisMonth = startOfMonth(new Date());
-    const latest = latestRosterMonth ? startOfMonth(new Date(`${latestRosterMonth}-01T00:00:00`)) : null;
-    const base = latest && latest < thisMonth ? latest : thisMonth;
-    return addMonths(base, monthOffset);
-  }, [latestRosterMonth, monthOffset]);
+  function prefetchReport() {
+    void queryClient.prefetchQuery(availabilityReportQuery(queryClient, today.slice(0, 7)));
+  }
 
-  const monthKey = format(targetMonthDate, "yyyy-MM");
+  function jumpToToday() {
+    setMonth(null);
+    setPickedDate("");
+    // A repeat click must scroll back even if today is already selected.
+    setTodayRequest(request => request + 1);
+  }
 
-  // Always cover the full selected month regardless of what roster data exists
-  const currentMonthDateKeys = useMemo(
-    () =>
-      eachDayOfInterval({ start: startOfMonth(targetMonthDate), end: endOfMonth(targetMonthDate) }).map((d) =>
-        format(d, "yyyy-MM-dd"),
-      ),
-    [targetMonthDate],
+  // Only the calendar survives into this chart. Team labels come from the
+  // five-team rotation and every displayed row comes from schedules.
+  const matrixData = useMemo(() => buildRosterMatrix([], targetMonthDate), [targetMonthDate]);
+  const { data: scheduleMembers = EMPTY_MEMBERS, isLoading, isError, refetch } = useSupervisorScheduleMembers(
+    matrixData.dates[0].isoDate,
+    matrixData.dates[matrixData.dates.length - 1].isoDate,
+    true,
   );
 
-  const { data: rosterRows = [], isLoading: rosterRowsLoading, isError, refetch } = useQuery<RosterEntry[]>({
-    queryKey: ["supervisor-roster-view", monthKey],
-    // The month is only known once the latest published month has resolved;
-    // firing before then would fetch a month the user never sees.
-    enabled: Boolean(monthKey) && !latestMonthLoading,
-    queryFn: () =>
-      fetchRosterRowsInRange({
-        fromIsoDate: currentMonthDateKeys[0],
-        toIsoDate: currentMonthDateKeys[currentMonthDateKeys.length - 1],
-      }),
-    staleTime: 60_000,
-  });
-
-  const isLoading = latestMonthLoading || rosterRowsLoading;
-
-  const matrixData = useMemo(() => buildRosterMatrix(rosterRows, targetMonthDate), [rosterRows, targetMonthDate]);
-
-  const scheduleRangeStart = currentMonthDateKeys[0];
-  const scheduleRangeEnd = currentMonthDateKeys[currentMonthDateKeys.length - 1];
-  const { data: scheduleMembers = [], isLoading: scheduleMembersLoading } = useSupervisorScheduleMembers(
-    scheduleRangeStart,
-    scheduleRangeEnd,
-  );
-
-  const updateDutyMutation = useMutation({
+  const { mutate: updateDuty } = useMutation({
     mutationFn: async ({ employeeCode, date, newDutyCode }: { employeeCode: string; date: string; newDutyCode: string; context?: string }) => {
       const { error } = await supabase
-        .from("employee_schedules" as any)
+        .from("employee_schedules")
         .update({ duty_code: newDutyCode })
         .eq("employee_code", employeeCode)
         .eq("duty_date", date);
@@ -784,6 +713,9 @@ export default function SupervisorRosterView() {
     },
     onSuccess: (_data, variables) => {
       queryClient.invalidateQueries({ queryKey: ["supervisor-schedule-members"] });
+      const reportKey = ["daily-availability-report", variables.date.slice(0, 7)];
+      void queryClient.cancelQueries({ queryKey: reportKey });
+      void queryClient.invalidateQueries({ queryKey: reportKey });
       toast({
         title: "Schedule Updated",
         description: "Duty code was synchronized successfully.",
@@ -798,7 +730,7 @@ export default function SupervisorRosterView() {
         after: { duty_code: variables.newDutyCode },
       });
     },
-    onError: (error: any) => {
+    onError: (error: Error) => {
       toast({
         title: "Update Failed",
         description: error.message,
@@ -818,9 +750,9 @@ export default function SupervisorRosterView() {
     else if (shift === "N") newDutyCode = "NO+N";
 
     if (newDutyCode) {
-      updateDutyMutation.mutate({ employeeCode: member.employee_id, date, newDutyCode, context: `Mark extra duty (${shift})` });
+      updateDuty({ employeeCode: member.employee_id, date, newDutyCode, context: `Mark extra duty (${shift})` });
     }
-  }, [scheduleMembers, updateDutyMutation]);
+  }, [scheduleMembers, updateDuty]);
 
   const onRemoveExtraDuty = useCallback((cellKey: string, name: string) => {
     const [date, shift] = cellKey.split("::");
@@ -833,11 +765,12 @@ export default function SupervisorRosterView() {
     else if (shift === "N") revertCode = "NO";
 
     if (revertCode) {
-      updateDutyMutation.mutate({ employeeCode: member.employee_id, date, newDutyCode: revertCode, context: `Remove extra duty / undo (${shift})` });
+      updateDuty({ employeeCode: member.employee_id, date, newDutyCode: revertCode, context: `Remove extra duty / undo (${shift})` });
     }
-  }, [scheduleMembers, updateDutyMutation]);
+  }, [scheduleMembers, updateDuty]);
 
   const data = useMemo<RosterMatrixData>(() => {
+    if (!scheduleMembers.length) return matrixData;
     const scheduleDutyRows = buildScheduleDutyRows(matrixData, scheduleMembers);
     const summaryRows = buildSummaryRows(matrixData, scheduleMembers);
 
@@ -877,116 +810,41 @@ export default function SupervisorRosterView() {
     [matrixData, scheduleMembers],
   );
 
-  const dateOptions = useMemo(() => data.dates.map((dateColumn) => dateColumn.date), [data.dates]);
-
-  const pageIsLoading = isLoading || scheduleMembersLoading;
-
-  if (pageIsLoading) {
-    return (
-      <DashboardLayout role="supervisor">
-        <MobileZoomFrame mobileScale={MOBILE_ROSTER_SCALE} mobileMode="zoom">
-          <div className={SUPERVISOR_STATUS_SHELL_LOADING}>
-          <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,_rgba(6,182,212,0.16),_transparent_32%),radial-gradient(circle_at_bottom_left,_rgba(99,102,241,0.12),_transparent_28%)] dark:bg-[radial-gradient(circle_at_top_right,_rgba(34,211,238,0.18),_transparent_28%),radial-gradient(circle_at_bottom_left,_rgba(99,102,241,0.12),_transparent_24%)]" />
-          <div className="absolute right-0 top-0 h-40 w-40 translate-x-10 -translate-y-10 rounded-full bg-cyan-200/35 blur-3xl dark:bg-cyan-500/20" />
-          <div className="absolute bottom-0 left-0 h-32 w-32 -translate-x-8 translate-y-8 rounded-full bg-indigo-200/35 blur-3xl dark:bg-indigo-500/20" />
-
-          <div className="relative flex min-h-[calc(100vh-140px)] items-center justify-center p-5 md:p-8">
-            <div className={SUPERVISOR_STATUS_PANEL}>
-              <div className={SUPERVISOR_STATUS_BADGE_LOADING}>
-                <Sparkles className="h-3.5 w-3.5" />
-                Live View
-              </div>
-
-              <div className="relative h-16 w-16">
-                <div className="absolute inset-0 rounded-full border-4 border-slate-200 dark:border-slate-700" />
-                <div className="absolute inset-0 rounded-full border-4 border-cyan-500 border-t-transparent animate-spin dark:border-cyan-400" />
-                <Table2 className="absolute inset-0 m-auto h-6 w-6 text-cyan-600 dark:text-cyan-300" />
-              </div>
-
-              <div className="space-y-2">
-                <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-white">Loading Daily Availability Chart</h2>
-                <p className="mx-auto max-w-sm text-sm leading-6 text-slate-600 dark:text-slate-300">
-                  Fetching roster data and computing shift availability across all teams. This may take a moment.
-                </p>
-              </div>
-
-              <div className={SUPERVISOR_STATUS_SUBPANEL}>
-                <div className="flex items-center gap-3">
-                  <div className={`h-2 w-2 rounded-full flex-shrink-0 ${
-                    isLoading ? "bg-cyan-500 animate-pulse" : "bg-emerald-500"
-                  }`} />
-                  <span className="text-xs text-slate-600 dark:text-slate-300">
-                    {isLoading ? "Loading roster entries..." : "Roster entries loaded"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <div className={`h-2 w-2 rounded-full flex-shrink-0 ${
-                    scheduleMembersLoading ? "bg-cyan-500 animate-pulse" : isLoading ? "bg-slate-300 dark:bg-slate-600" : "bg-emerald-500"
-                  }`} />
-                  <span className="text-xs text-slate-600 dark:text-slate-300">
-                    {scheduleMembersLoading ? "Loading employee schedules and profiles..." : isLoading ? "Waiting..." : "Schedules loaded"}
-                  </span>
-                </div>
-              </div>
-            </div>
-          </div>
-          </div>
-        </MobileZoomFrame>
-      </DashboardLayout>
-    );
-  }
-
-  if (isError || !data) {
-    return (
-      <DashboardLayout role="supervisor">
-        <MobileZoomFrame mobileScale={MOBILE_ROSTER_SCALE} mobileMode="zoom">
-          <div className={SUPERVISOR_STATUS_SHELL_ERROR}>
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,_rgba(251,113,133,0.14),_transparent_28%),radial-gradient(circle_at_bottom_left,_rgba(244,63,94,0.1),_transparent_22%)] dark:bg-[radial-gradient(circle_at_top_right,_rgba(251,113,133,0.14),_transparent_28%),radial-gradient(circle_at_bottom_left,_rgba(244,63,94,0.1),_transparent_22%)]" />
-            <div className="relative flex min-h-[calc(100vh-140px)] items-center justify-center p-5 md:p-8">
-              <div className={SUPERVISOR_STATUS_PANEL}>
-                <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-rose-200/80 bg-white/80 text-rose-600 shadow-sm dark:border-rose-800/60 dark:bg-rose-950/50 dark:text-rose-200">
-                  <Table2 className="h-6 w-6" />
-                </div>
-                <h1 className="mt-4 text-xl font-semibold tracking-tight text-slate-900 dark:text-white">Unable to load roster view</h1>
-                <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-600 dark:text-slate-300">The live roster data could not be loaded right now.</p>
-                <Button
-                  type="button"
-                  className="mt-5 h-10 rounded-xl bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-800 dark:bg-white dark:text-slate-950 dark:hover:bg-slate-200"
-                  onClick={() => refetch()}
-                >
-                  Retry
-                </Button>
-              </div>
-            </div>
-          </div>
-        </MobileZoomFrame>
-      </DashboardLayout>
-    );
-  }
+  const selectedDate = pickedDate || matrixData.dates.find(day => day.isoDate === today)?.date || "";
 
   return (
     <DashboardLayout role="supervisor">
-      <MobileZoomFrame mobileScale={MOBILE_ROSTER_SCALE} mobileMode="zoom">
-        <div className="flex flex-col gap-2">
-        {/* ── Compact controls toolbar ── */}
-        <div className={SUPERVISOR_TOOLBAR_SHELL}>
+      <div className="flex min-h-[520px] h-[calc(100dvh-7rem)] flex-col gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h1 className="text-xl font-semibold tracking-tight text-slate-950 dark:text-white">Daily Availability Chart</h1>
+          <Button
+            className="h-9 rounded-lg bg-teal-700 px-3 text-xs text-white shadow-sm hover:bg-teal-800 dark:bg-teal-600 dark:hover:bg-teal-700"
+            onMouseEnter={prefetchReport}
+            onFocus={prefetchReport}
+            onPointerDown={prefetchReport}
+            onClick={() => navigate("/supervisor/availability-report")}
+          >
+            <CalendarRange className="mr-2 size-4" />
+            Summary view
+          </Button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           {/* Month navigation */}
-          <div className={SUPERVISOR_TOOLBAR_GROUP}>
-
+          <div className="flex h-9 items-center rounded-lg border bg-background px-1 shadow-sm">
             <button
               type="button"
-              onClick={() => { setMonthOffset((o) => o - 1); setSelectedDate(""); }}
+              onClick={() => changeMonth(-1)}
               className={SUPERVISOR_TOOLBAR_ICON_BUTTON}
               aria-label="Previous month"
             >
               <ChevronLeft size={14} />
             </button>
-            <div className={SUPERVISOR_MONTH_PILL}>
+            <div aria-live="polite" className="w-32 text-center text-sm font-semibold">
               {data.monthLabel}
             </div>
             <button
               type="button"
-              onClick={() => { setMonthOffset((o) => o + 1); setSelectedDate(""); }}
+              onClick={() => changeMonth(1)}
               className={SUPERVISOR_TOOLBAR_ICON_BUTTON}
               aria-label="Next month"
             >
@@ -994,25 +852,23 @@ export default function SupervisorRosterView() {
             </button>
           </div>
 
-          {/* Employee search */}
-          <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 dark:text-slate-500" size={13} />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search employees"
-              className="h-8 w-44 rounded-xl border-slate-200 bg-white pl-8 pr-3 text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:w-52"
-            />
-          </div>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={jumpToToday}
+            className="h-9 rounded-lg border-teal-200 bg-teal-50 px-4 text-xs font-semibold text-teal-800 hover:bg-teal-100 hover:text-teal-900 dark:border-teal-800 dark:bg-teal-950 dark:text-teal-200 dark:hover:bg-teal-900"
+          >
+            Today
+          </Button>
 
           {/* Jump to date */}
-          <Select value={selectedDate} onValueChange={setSelectedDate}>
-            <SelectTrigger className="h-8 w-36 rounded-xl border-slate-200 bg-white text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:w-40">
+          <Select value={selectedDate} onValueChange={setPickedDate}>
+            <SelectTrigger aria-label="Jump to date" className="h-9 w-36 rounded-lg border-slate-200 bg-white text-xs shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 sm:w-40">
               <Calendar size={13} className="mr-1.5 shrink-0 text-slate-400 dark:text-slate-500" />
               <SelectValue placeholder="Jump to date" />
             </SelectTrigger>
             <SelectContent>
-              {dateOptions.map((dateValue) => (
+              {data.dates.map(({ date: dateValue }) => (
                 <SelectItem key={dateValue} value={dateValue} className="text-xs">
                   {dateValue}
                 </SelectItem>
@@ -1020,59 +876,70 @@ export default function SupervisorRosterView() {
             </SelectContent>
           </Select>
 
-          <Button
-            type="button"
-            variant="outline"
-            className="h-8 rounded-xl border-blue-600 bg-blue-600 px-3 text-xs font-medium text-white shadow-sm transition hover:border-blue-700 hover:bg-blue-700 dark:border-blue-500 dark:bg-blue-500 dark:text-white dark:hover:border-blue-400 dark:hover:bg-blue-400"
-            onClick={() => navigate("/supervisor/availability-report")}
-          >
-            <CalendarRange className="mr-1.5 h-3.5 w-3.5 text-white" />
-            Summary view
-          </Button>
-
+          <div className="relative min-w-40 flex-1 sm:max-w-60">
+            <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-slate-400" />
+            <Input
+              type="search"
+              aria-label="Search employees"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search employees"
+              className="h-9 rounded-lg bg-background pl-9 text-xs shadow-sm"
+            />
+          </div>
+          <div className="flex items-center gap-3 text-xs text-muted-foreground sm:ml-auto">
+            {[
+              ["Below minimum", "bg-rose-400"],
+              ["At minimum", "bg-amber-400"],
+              ["Above minimum", "bg-emerald-500"],
+            ].map(([label, color]) => (
+              <span key={label} className="flex items-center gap-1.5">
+                <span className={`size-2 rounded-full ${color}`} />{label}
+              </span>
+            ))}
+          </div>
         </div>
 
-        {/* ── Dynamic roster table — fills remaining viewport height ── */}
-        {data.dates.length === 0 || data.rows.length === 0 ? (
+        {isError ? (
+          <div role="alert" className="grid flex-1 place-content-center justify-items-center gap-4 rounded-xl border bg-background">
+            Unable to load availability for {data.monthLabel}.
+            <Button variant="outline" onClick={() => void refetch()}>Retry</Button>
+          </div>
+        ) : isLoading ? (
+          <div role="status" className="flex-1 overflow-hidden rounded-xl border bg-background">
+            <div className="flex h-16 items-center gap-3 bg-slate-900 px-5 text-sm text-white">
+              <Table2 className="size-4 motion-safe:animate-pulse" /> Loading availability…
+            </div>
+            {Array.from({ length: 14 }, (_, index) => (
+              <div key={index} className="flex h-9 items-center gap-8 border-b px-4 motion-safe:animate-pulse">
+                <div className="h-2 w-32 rounded bg-muted" />
+                <div className="h-2 flex-1 rounded bg-muted" />
+              </div>
+            ))}
+          </div>
+        ) : !data.rows.length ? (
           <div className={SUPERVISOR_EMPTY_STATE_LARGE}>
             <div className="text-center">
               <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border border-slate-200/80 bg-white/80 text-slate-500 shadow-sm dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
                 <Table2 className="h-6 w-6" />
               </div>
-              <h2 className="mt-4 text-lg font-semibold text-slate-900 dark:text-white">Roster's not out yet</h2>
-              <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{ROSTER_COMING_SOON_MESSAGE}</p>
+              <h2 className="mt-4 text-lg font-semibold">No schedules for {data.monthLabel}</h2>
+              <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">Choose another month or check back when schedules are available.</p>
             </div>
           </div>
         ) : (
           <RosterViewTable
+            key={data.monthLabel}
             data={data}
-            searchTerm={search}
+            searchTerm={deferredSearch}
             selectedDate={selectedDate}
-            mobileScale={MOBILE_ROSTER_SCALE}
+            todayRequest={todayRequest}
             extraDutyCandidates={extraDutyCandidates}
             onAddExtraDuty={onAddExtraDuty}
             onRemoveExtraDuty={onRemoveExtraDuty}
           />
         )}
-        </div>
-      </MobileZoomFrame>
-      {windowTooSmall && !windowWarnDismissed && (
-        <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-50 flex justify-center px-4 pb-4">
-          <div className="pointer-events-auto flex items-center gap-3 rounded-2xl border border-amber-300/80 bg-amber-50 px-4 py-2.5 shadow-lg ring-1 ring-amber-200/60 dark:border-amber-700/60 dark:bg-amber-950/90 dark:ring-amber-800/50">
-            <span className="text-amber-500 dark:text-amber-400" aria-hidden>⚠️</span>
-            <p className="text-[13px] font-medium text-amber-900 dark:text-amber-200">
-              Window size is too small — increase the window width for best experience.
-            </p>
-            <button
-              onClick={() => setWindowWarnDismissed(true)}
-              className="ml-1 rounded-full p-0.5 text-amber-600 hover:bg-amber-200/60 dark:text-amber-400 dark:hover:bg-amber-800/60"
-              aria-label="Dismiss"
-            >
-              <X size={14} />
-            </button>
-          </div>
-        </div>
-      )}
+      </div>
     </DashboardLayout>
   );
 }

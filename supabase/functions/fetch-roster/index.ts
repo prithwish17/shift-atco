@@ -371,71 +371,15 @@ Deno.serve(async (req) => {
       // Deduplicate by unique constraint columns (date, shift, employee_name, unit, position)
       const seen = new Set<string>();
       const dedupedInsert = toInsert.filter((r: any) => {
-        const key = `${r.date}|${r.shift}|${r.team}|${r.employee_name}|${r.unit}|${r.position}`;
+        const key = JSON.stringify([r.date, r.shift, r.team, r.employee_name, r.unit, r.position]);
         if (seen.has(key)) return false;
         seen.add(key);
         return true;
       });
 
-      // Build unique (date, shift, team) combos from incoming data
-      const combos = new Set<string>();
-      dedupedInsert.forEach((r: any) => combos.add(`${r.date}|${r.shift}|${r.team}`));
-
-      const rowKey = (r: Record<string, string>) =>
-        `${r.date}|${r.shift}|${r.team}|${r.employee_name}|${r.unit}|${r.position}`;
-
-      // Write-then-clean, never delete-then-write: deleting first meant an upsert
-      // failure wiped the slice entirely with no way back. Snapshot first, insert,
-      // and only then remove what the new roster no longer contains.
-      const existing: Array<{ id: string; key: string }> = [];
-      for (const combo of combos) {
-        const [d, s, t] = combo.split("|");
-        const { data: current, error: selError } = await adminClient
-          .from("rosters")
-          .select("id, date, shift, team, employee_name, unit, position")
-          .eq("date", d)
-          .eq("shift", s)
-          .eq("team", t);
-        if (selError) {
-          throw new Error(`Failed to read existing roster: ${selError.message}`);
-        }
-        for (const r of current ?? []) {
-          existing.push({ id: (r as any).id, key: rowKey(r as any) });
-        }
-      }
-
-      const upsertRosters = (rowsToWrite: unknown[]) =>
-        adminClient.from("rosters").upsert(rowsToWrite, {
-          onConflict: "date,shift,team,employee_name,unit,position",
-        });
-
-      let { error: insertError } = await upsertRosters(dedupedInsert);
-      // Deployed ahead of its migration: write without the new column rather
-      // than failing the fetch.
-      if (insertError && /cell_range/.test(insertError.message ?? "")) {
-        console.warn("rosters.cell_range is missing — apply 20261218120000_roster_cell_range.sql. Writing without it.");
-        ({ error: insertError } = await upsertRosters(
-          dedupedInsert.map(({ cell_range: _omit, ...rest }: any) => rest),
-        ));
-      }
-
-      // Must not be swallowed: reporting success when nothing persisted would
-      // leave the UI showing stale data with no indication anything went wrong.
-      if (insertError) {
-        console.error("Insert error:", insertError);
-        throw new Error(`Failed to save roster: ${insertError.message}`);
-      }
-
-      // Fresh data is committed — safe to drop rows it no longer contains.
-      const freshKeys = new Set(dedupedInsert.map((r: any) => rowKey(r)));
-      const staleIds = existing.filter((r) => !freshKeys.has(r.key)).map((r) => r.id);
-
-      for (let i = 0; i < staleIds.length; i += 100) {
-        const { error: delError } = await adminClient
-          .from("rosters")
-          .delete()
-          .in("id", staleIds.slice(i, i + 100));
-        if (delError) console.error("Stale row cleanup failed:", delError);
+      if (dedupedInsert.length) {
+        const { error } = await adminClient.rpc("reconcile_roster", { p_rows: dedupedInsert });
+        if (error) throw new Error(`Failed to save roster: ${error.message}`);
       }
     }
 
