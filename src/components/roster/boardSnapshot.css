@@ -30,3 +30,6 @@
 /* Paint stripes on cells so later rows cannot overpaint a spanning name. */
 .rd-snapshot .rd-matrix tbody tr:nth-child(even) { background: transparent; }
 .rd-snapshot .rd-matrix tbody tr:nth-child(even) td[rowspan="1"] { background: var(--stripe); }
+
+.rd-snapshot.rd-compact { --gap: 7px; }
+.rd-snapshot.rd-compact .rd-matrix :is(td, th) { padding-block: 3px; }

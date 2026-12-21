@@ -54,6 +54,29 @@ function snapshotMarkup({ date, group, teams, model, derived }: BoardSnapshot) {
   );
 }
 
+// Twice the pixel width of a 1080 × 2340 phone. Reflow only taller boards
+// so a fit-to-screen preview doesn't leave unused space on either side.
+const IMAGE_WIDTH = 2160;
+const PHONE_RATIO = 2340 / 1080;
+
+export function fitBoardToPhone(board: HTMLElement) {
+  let width = board.offsetWidth;
+  if (board.offsetHeight > width * PHONE_RATIO) {
+    board.classList.add("rd-compact");
+    // Leave as much room for text as possible. Widening the tables can
+    // remove line wraps, so measure again at each candidate width.
+    let max = Math.max(width, Math.ceil(board.offsetHeight / PHONE_RATIO));
+    while (width < max) {
+      const mid = Math.floor((width + max) / 2);
+      board.style.width = mid + "px";
+      if (board.offsetHeight <= mid * PHONE_RATIO) max = mid;
+      else width = mid + 1;
+    }
+    board.style.width = width + "px";
+  }
+  return IMAGE_WIDTH / width;
+}
+
 export async function createBoardImage(props: BoardSnapshot) {
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;left:-10000px;top:0;pointer-events:none";
@@ -63,9 +86,10 @@ export async function createBoardImage(props: BoardSnapshot) {
   try {
     flushSync(() => root.render(snapshotMarkup(props)));
     const board = host.firstElementChild as HTMLElement;
+    // Trigger layout before waiting for the board font to finish loading.
+    board.getBoundingClientRect();
     await document.fonts.ready;
-    // Bound memory on phones even for unusually long shifts.
-    const scale = Math.min(2, 8000 / board.offsetHeight, Math.sqrt(12e6 / (board.offsetWidth * board.offsetHeight)));
+    const scale = fitBoardToPhone(board);
     // html2canvas measures baselines with a hidden 1px image in the
     // original body. Undo Tailwind's block reset only for that probe.
     const metrics = document.createElement("style");
@@ -78,6 +102,8 @@ export async function createBoardImage(props: BoardSnapshot) {
     });
     const blob = await new Promise<Blob>((resolve, reject) =>
       canvas.toBlob(value => value ? resolve(value) : reject(new Error("PNG encoding failed")), "image/png"));
+    // Release the high-resolution backing store before the next export.
+    canvas.width = canvas.height = 0;
     return new File([blob], `atcora.in-${format(props.date, "yyyy-MM-dd")}-${props.group.name}.png`, { type: blob.type });
   } finally {
     root.unmount();

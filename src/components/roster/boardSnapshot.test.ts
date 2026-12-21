@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildRosterGrid } from "@/lib/rosterGrid";
-import { portraitSections } from "./boardSnapshot";
+import { fitBoardToPhone, portraitSections } from "./boardSnapshot";
 
 const date = "2026-12-20";
 const rows = ["UBN", "UKW", "UBN+UKW"].flatMap(unit =>
@@ -12,6 +12,25 @@ const rows = ["UBN", "UKW", "UBN+UKW"].flatMap(unit =>
 const units = buildRosterGrid(rows, date, "N", "Night", ["B"]).sections[0];
 
 describe("Live Board mobile image", () => {
+  it("renders a short board at twice phone resolution without changing its shape", () => {
+    const board = { offsetWidth: 600, offsetHeight: 1000 } as HTMLElement;
+    expect(fitBoardToPhone(board)).toBe(3.6);
+  });
+
+  it("fits a crowded shift to phone proportions after names rewrap", () => {
+    const style = { width: "600px" };
+    const board = {
+      style,
+      classList: { add() {} },
+      get offsetWidth() { return parseInt(style.width); },
+      get offsetHeight() { return parseInt(style.width) >= 720 ? 1500 : 1800; },
+    } as unknown as HTMLElement;
+    const scale = fitBoardToPhone(board);
+    expect(board.offsetWidth).toBe(720);
+    expect(board.offsetWidth * scale).toBe(2160);
+    expect(board.offsetHeight * scale).toBeLessThanOrEqual(4680);
+  });
+
   it("keeps covering assignments and units together in each half", () => {
     const tables = portraitSections(units);
     expect(tables).toHaveLength(2);
