@@ -112,7 +112,7 @@ export default function BoardRoster({ model, group }: {
     <>
       {!!model?.sections.length && (
         <div className="rd-tables">
-          {model.sections.map(section => <Matrix key={section.key} section={section} />)}
+          {model.sections.map((section, index) => <Matrix key={`${section.key}-${index}`} section={section} />)}
         </div>
       )}
       {!model && group.members.length > 0 && (

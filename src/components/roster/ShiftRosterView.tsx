@@ -29,6 +29,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import RosterGrid from "@/components/roster/RosterGrid";
 import RosterComingSoon, { ROSTER_COMING_SOON_MESSAGE } from "@/components/roster/RosterComingSoon";
 import RosterProvisionalNotice from "@/components/roster/RosterProvisionalNotice";
+import RosterExport from "./RosterExport";
 import RosterDisplayMode from "@/components/roster/RosterDisplayMode";
 import { ROSTER_TYPE as T } from "@/components/roster/typography";
 import { useAuth } from "@/contexts/AuthContext";
@@ -118,13 +119,6 @@ function NowTag({ className }: { className?: string }) {
   );
 }
 
-/** Panel tone, kept muted so the names stay the loudest thing on screen. */
-const SHIFT_TONE = {
-  header: "bg-primary/5 border-primary/20",
-  badge: "bg-primary/10 text-foreground",
-  dot: "bg-primary",
-};
-
 const DAY_STRIP_RADIUS = 3;
 
 /** Names flow into more columns as the screen widens, rather than one long list. */
@@ -180,61 +174,25 @@ function MemberSection({ title, members }: { title: string; members: ShiftRoster
   );
 }
 
-/**
- * `teams` is passed in rather than read off `group` so the team on duty comes
- * straight from the rotation rule for the selected date — it must never depend
- * on whether roster rows have loaded.
- */
 function ShiftPanel({
-  slot,
-  teams,
+  exportActions,
   group,
   viewMode,
   gridModel,
   search,
 }: {
-  slot: (typeof SHIFT_SLOTS)[number];
-  teams: string[];
+  exportActions: ReactNode;
   group: ShiftRosterGroup | null;
   viewMode: ViewMode;
   gridModel: RosterGridModel | null;
   search: string;
 }) {
-  const tone = SHIFT_TONE;
   const onDutyCount = group
     ? group.members.length + group.extraDuty.length + group.dutyChange.length
     : 0;
 
   return (
     <Card className="overflow-hidden border-border/80 shadow-sm">
-      <div className={cn("border-b px-3 py-3", tone.header)}>
-        <div className="flex items-center justify-between gap-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", tone.dot)} aria-hidden />
-            <div className="min-w-0">
-              <p className={cn("truncate", T.hero)}>{slot.name} shift</p>
-              <p className={cn("mt-0.5 tabular-nums text-muted-foreground", T.meta)}>{formatShiftWindow(slot.window)}</p>
-            </div>
-          </div>
-
-          {/* The team is derived, never chosen — it is the headline of the panel. */}
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="text-right">
-              <p className={cn("mb-0.5 text-muted-foreground", T.section)}>
-                On duty
-              </p>
-              {teams.length > 0 ? (
-                <p className={cn("rounded-md px-2 py-0.5", T.title, tone.badge)}>
-                  Team {teams.join(" / ")}
-                </p>
-              ) : (
-                <p className={cn("text-muted-foreground", T.body)}>No team</p>
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
-
       <CardContent className="space-y-2 p-2">
         {!group ? (
           <div className="space-y-2 p-1">
@@ -243,10 +201,13 @@ function ShiftPanel({
           </div>
         ) : (
           <>
-            <p className={cn("px-2 text-muted-foreground", T.section)}>
-              <Users className="mr-1 inline h-3 w-3" />
-              {onDutyCount} on duty
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <p className={cn("px-2 text-muted-foreground", T.section)}>
+                <Users className="mr-1 inline h-3 w-3" />
+                {onDutyCount} on duty
+              </p>
+              {exportActions}
+            </div>
 
             {/* The grid is the roster as published; the list is the flattened
                 fallback for dates that only exist as duty codes. */}
@@ -353,6 +314,7 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
     return viewMode === "list" ? filterShiftRosterDay(dayForSelectedDate, search) : dayForSelectedDate;
   }, [dayForSelectedDate, search, viewMode]);
   const activeSlot = SHIFT_SLOTS.find((slot) => slot.code === selectedShift) ?? SHIFT_SLOTS[0];
+  const boardGroup = dayForSelectedDate?.groups.find(g => g.code === selectedShift) ?? null;
   const activeGroup = day?.groups.find((group) => group.code === selectedShift) ?? null;
 
   // Built from the raw rows, whose `unit` and `position` still carry the sheet's
@@ -807,8 +769,16 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
         </Card>
       ) : (
         <ShiftPanel
-          slot={activeSlot}
-          teams={shiftTeams[activeSlot.code]}
+          exportActions={dateVisible && !visibilityLoading && !isError && boardGroup && (
+            <RosterExport
+              key={selectedDate + selectedShift}
+              date={selectedDateObj}
+              group={boardGroup}
+              teams={shiftTeams[activeSlot.code]}
+              model={gridModel}
+              derived={dayForSelectedDate?.source === "schedules"}
+            />
+          )}
           group={activeGroup}
           viewMode={viewMode}
           gridModel={gridModel}
@@ -876,7 +846,7 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
           onClose={() => setDisplayOpen(false)}
           gridModel={gridModel}
           // Unfiltered: the page's search narrows the list, never the wall screen.
-          group={dayForSelectedDate?.groups.find((g) => g.code === selectedShift) ?? null}
+          group={boardGroup}
           unpublishedMessage={
             rosterUnpublished
               ? monthHalfPublished

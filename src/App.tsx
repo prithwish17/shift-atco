@@ -33,6 +33,7 @@ const NotFound = lazy(() => import("./pages/NotFound"));
 
 // Admin
 const AdminDashboard = lazy(() => import("./pages/admin/AdminDashboard"));
+const MissingFromApi = lazy(() => import("./pages/admin/MissingFromApi"));
 const UserManagement = lazy(() => import("./pages/admin/UserManagement"));
 const AuthenticatedUsers = lazy(() => import("./pages/admin/AuthenticatedUsers"));
 const ChangePassword = lazy(() => import("./pages/admin/ChangePassword"));
@@ -325,6 +326,7 @@ function App() {
 
                     {/* Admin Routes */}
                     <Route path="/admin" element={<ProtectedRoute allowedRoles={['admin']}><AdminDashboard /></ProtectedRoute>} />
+                    <Route path="/admin/missing-from-api" element={<ProtectedRoute allowedRoles={['admin']}><MissingFromApi /></ProtectedRoute>} />
                     <Route path="/admin/users" element={<ProtectedRoute allowedRoles={['admin']}><UserManagement /></ProtectedRoute>} />
                     <Route path="/admin/authenticated-users" element={<ProtectedRoute allowedRoles={['admin']}><AuthenticatedUsers /></ProtectedRoute>} />
                     <Route path="/admin/change-password" element={<ProtectedRoute allowedRoles={['admin']}><ChangePassword /></ProtectedRoute>} />

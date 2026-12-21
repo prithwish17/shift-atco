@@ -1,0 +1,32 @@
+.roster-display.rd-snapshot {
+  position: static;
+  width: 600px;
+  --gap: 10px;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+.rd-snapshot header {
+  background: #102b46;
+  color: #fff;
+  padding: 14px;
+  border-radius: 8px;
+}
+.rd-snapshot header > :first-child { font-size: 24px; margin-bottom: 5px; }
+.rd-snapshot .rd-command { flex: none; flex-direction: column; align-items: stretch; }
+.rd-snapshot .rd-command strong { background: #fff0cf; }
+.rd-snapshot .rd-stage { flex: none; }
+.rd-snapshot .rd-tables { display: flex; flex-direction: column; }
+.rd-snapshot .rd-matrix { min-width: 0; table-layout: fixed; }
+.rd-snapshot .rd-matrix :is(td, th) { padding: 6px; }
+.rd-snapshot .rd-matrix thead th { background: #d2e7fa; }
+.rd-snapshot .rd-positions thead th { background: #cbece5; }
+.rd-snapshot .rd-matrix tbody th { background: #e2edf7; }
+.rd-snapshot .rd-matrix thead th:first-child { width: 94px; }
+.rd-snapshot .rd-other { font-size: 16px; flex-direction: column; }
+.rd-snapshot .rd-status { display: grid; grid-template-columns: 1fr 1fr; gap: 1px; }
+.rd-snapshot .rd-other section { flex: auto; }
+.rd-snapshot footer { color: var(--quiet); font-size: 15px; line-height: 1.25; padding: 4px; }
+.rd-snapshot footer b { color: var(--blue); font-size: 22px; }
+/* Paint stripes on cells so later rows cannot overpaint a spanning name. */
+.rd-snapshot .rd-matrix tbody tr:nth-child(even) { background: transparent; }
+.rd-snapshot .rd-matrix tbody tr:nth-child(even) td[rowspan="1"] { background: var(--stripe); }

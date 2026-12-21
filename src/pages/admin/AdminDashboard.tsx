@@ -4,7 +4,7 @@ import { DashboardLayout } from "@/components/DashboardLayout";
 import { Board, DonutRing, Pill } from "@/components/dashboard/Board";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Users, Activity, CheckCircle, Settings, History, AlertCircle, RefreshCw, CalendarDays, Clock, Terminal, ClipboardList, Trash2, UserCheck, GraduationCap, Languages, Stethoscope, Shield } from "lucide-react";
+import { Users, CheckCircle, Settings, History, AlertCircle, RefreshCw, CalendarDays, Clock, Terminal, ClipboardList, Trash2, UserCheck, GraduationCap, Languages, Stethoscope, Shield } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useFetchSchedule } from "@/hooks/useEmployeeSchedules";
 import { supabase } from "@/integrations/supabase/client";
@@ -12,9 +12,10 @@ import { useLeaveRefresh, useLeaveApiUrl } from "@/hooks/useLeaveData";
 import { useElApiUrl, useSyncElData } from "@/hooks/useElData";
 import { useTeamCodeApiUrl, useSyncTeamCode } from "@/hooks/useTeamCodeSync";
 import { useEmployeeDataApiUrl, useSyncEmployeeData } from "@/hooks/useEmployeeDataSync";
-import { ActivityOverview, MissingAccounts } from "./AccountOverview";
-import { loginLabel, useDashboardAccounts } from "@/hooks/useDashboardAccounts";
+import { ActivityOverview } from "./AccountOverview";
+import { loginLabel, useDashboardAccounts, type DashboardAccount } from "@/hooks/useDashboardAccounts";
 import { useApproveUser } from "@/hooks/useUsers";
+import { rosterCutoff, rosterRetentionDays } from "@/lib/rosterRetention";
 import { scheduleKeys, SCHEDULE_QUERY_OPTIONS } from "@/lib/scheduleQueryConfig";
 import { invokeEdgeFunction } from "@/lib/invokeEdgeFunction";
 
@@ -74,8 +75,10 @@ function useAdminEdgeSync(functionName: string, queryKeys: string[][]) {
   });
 }
 
+const emptyUsers: DashboardAccount[] = [];
+
 export default function AdminDashboard() {
-  const { data: users = [], isLoading, error: accountsError, dataUpdatedAt, refetch } = useDashboardAccounts();
+  const { data: users = emptyUsers, isLoading, error: accountsError, dataUpdatedAt, refetch } = useDashboardAccounts();
   const { mutate: approveUser, isPending: isApproving } = useApproveUser();
   const fetchSchedule = useFetchSchedule();
   const { data: leaveApiUrl } = useLeaveApiUrl(); // Removed `= ""` default as per instruction
@@ -93,6 +96,7 @@ export default function AdminDashboard() {
   const [apiLogs, setApiLogs] = useState<LogEntry[]>([]);
   const [logsLoading, setLogsLoading] = useState(true);
   const [purging, setPurging] = useState(false);
+  const cutoffStr = rosterCutoff();
   const [purgeResult, setPurgeResult] = useState<{ count: number; cutoff: string } | null>(null);
 
   const { data: scheduleHealth, isLoading: scheduleHealthLoading, isError: healthError, refetch: refetchScheduleHealth } = useQuery({
@@ -586,13 +590,25 @@ export default function AdminDashboard() {
           <h1 className="text-lg font-semibold md:text-xl">Admin Dashboard</h1>
           <nav aria-label="Quick actions" className="flex flex-wrap items-center gap-3 text-xs font-medium text-blue-600 dark:text-blue-400 sm:gap-5 sm:text-sm">
             <Link className="flex items-center gap-1 hover:underline" to="/admin/users"><Users className="size-4" /> Users</Link>
-            <a className="flex items-center gap-1 hover:underline" href="#monitoring"><Activity className="size-4" /> Reports</a>
+            <Link className="flex items-center gap-1 rounded-md bg-amber-100 px-2 py-1 text-amber-900 hover:underline dark:bg-amber-950 dark:text-amber-200" to="/admin/missing-from-api">
+              <AlertCircle className="size-4" /> Missing from API
+              {!accountsError && !isLoading && <strong>({users.filter(u => u.missing).length})</strong>}
+            </Link>
             <Link className="flex items-center gap-1 hover:underline" to="/admin/settings"><Settings className="size-4" /> Settings</Link>
           </nav>
         </div>
 
+        <section id="monitoring" className="scroll-mt-24">
+          <ActivityOverview
+            users={users}
+            logs={apiLogs}
+            updatedAt={dataUpdatedAt}
+            accountState={isLoading ? "loading" : accountsError ? "unavailable" : "ready"}
+          />
+        </section>
+
         <div className="grid gap-4 md:gap-6 lg:grid-cols-2">
-          <Board title="User Accounts" className="flex flex-col" subtitle="Employee profiles" icon={<Users />}
+          <Board title="User Accounts" className="flex flex-col" subtitle="All profiles, including employees missing from the API" icon={<Users />}
             iconClass="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400">
             {isLoading ? <Skeleton className="h-32" /> : accountsError ? (
               <div role="alert" className="space-y-3 text-sm">
@@ -713,7 +729,7 @@ export default function AdminDashboard() {
                 </div>
               </Board>
             </div>
-            <MissingAccounts users={users} />
+
           </>
         )}
 
@@ -788,29 +804,19 @@ export default function AdminDashboard() {
           </div>
         </Board>
 
-        <section id="monitoring" className="scroll-mt-24">
-          {isLoading ? <Skeleton className="h-32" /> : accountsError ? (
-            <p className="text-sm text-muted-foreground">Reports unavailable until accounts load.</p>
-          ) : <ActivityOverview users={users} logs={apiLogs} updatedAt={dataUpdatedAt} />}
-        </section>
-
         <Board title="Purge Old Roster Data" icon={<Trash2 />}
           iconClass="bg-red-100 text-red-600 dark:bg-red-900/40 dark:text-red-400">
           <div className="space-y-3">
             <p className="text-sm text-muted-foreground">
               This will permanently delete all rows in the <code className="bg-muted px-1 py-0.5 rounded text-xs">rosters</code> table
               with a date before{" "}
-              <strong>
-                {new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}
-              </strong>.
+              <strong>{cutoffStr}</strong> (IST). Records on that date are kept.
             </p>
             <Button
               variant="destructive"
               disabled={purging}
               onClick={async () => {
-                const cutoff = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-                const cutoffStr = cutoff.toISOString().split("T")[0];
-                if (!confirm(`Delete all roster data before ${cutoffStr}? This cannot be undone.`)) return;
+                if (!confirm(`Delete all roster data before ${cutoffStr} (IST)? This cannot be undone.`)) return;
                 setPurging(true);
                 setPurgeResult(null);
                 try {
@@ -836,7 +842,7 @@ export default function AdminDashboard() {
               ) : (
                 <>
                   <Trash2 className="mr-2 h-4 w-4" />
-                  Delete Roster Data Older Than 7 Days
+                  Delete Roster Data Older Than {rosterRetentionDays} Days
                 </>
               )}
             </Button>

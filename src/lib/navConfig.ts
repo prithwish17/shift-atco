@@ -259,6 +259,7 @@ const adminNav: NavGroup[] = [
     defaultOpen: true,
     items: [
       { title: "User Management", url: "/admin/users", icon: Users },
+      { title: "Missing from API", url: "/admin/missing-from-api", icon: AlertTriangle },
       { title: "Authenticated Users", url: "/admin/authenticated-users", icon: Shield },
       { title: "Change Password", url: "/admin/change-password", icon: Shield },
     ],

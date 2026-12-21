@@ -70,3 +70,22 @@ export function summarize(rows: Observation[]) {
   });
   return { accounts, devices, usage, vitals, installed: count("installed"), standalone: count("standalone"), errors: count("error") };
 }
+
+// A background error or a performance sample alone doesn't establish app usage.
+export function usageGroups(rows: Observation[]) {
+  const events = rows.filter(r => r.signal !== "error" && r.signal !== "vitals");
+  const people = (subset: Observation[]) => summarize(subset).accounts;
+  return {
+    active: people(events),
+    installed: people(events.filter(r => r.signal === "installed" || r.signal === "standalone")),
+    standalone: people(events.filter(r => r.signal === "standalone")),
+    newInstalls: people(events.filter(r => r.signal === "installed")),
+  };
+}
+
+const thresholds = { LCP: [2500, 4000], INP: [200, 500], CLS: [0.1, 0.25], TTFB: [800, 1800] };
+export function rating(metric: Metric, value?: number) {
+  const [good, fair] = thresholds[metric];
+  if (value === undefined) return "Waiting";
+  return value <= good ? "Good" : value <= fair ? "Needs improvement" : "Poor";
+}

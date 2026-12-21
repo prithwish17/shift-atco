@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { accountKey, featureOf, reserve } from "./monitoring";
-import { parseReport, summarize } from "./monitoringReport";
+import { parseReport, summarize, usageGroups, rating, type Observation } from "./monitoringReport";
 
 beforeEach(() => {
   const store = new Map<string, string>();
@@ -122,4 +122,25 @@ it("rejects a stale DSN even when Sentry reporting is enabled", async () => {
   enable();
   vi.stubEnv("VITE_SENTRY_DSN", "https://example@o1.ingest.us.sentry.io/123");
   expect((await import("./monitoring")).sentryEnabled).toBe(false);
+});
+
+it("counts accounts once across devices and excludes passive samples", () => {
+  const event = (key: string, signal: Observation["signal"], time = 1): Observation =>
+    ({ key, signal, time, device: "Desktop", vitals: {} });
+  const groups = usageGroups([event("a", "installed"), event("a", "standalone", 4),
+    { ...event("a", "roster", 5), device: "Mobile" }, event("b", "standalone"),
+    event("c", "vitals"), event("d", "error"), event("e", "home")]);
+  expect(groups.active.map(p => p.key)).toEqual(["a", "b", "e"]);
+  expect(groups.active[0].last).toBe(5);
+  expect(groups.installed).toHaveLength(2);
+  expect(groups.standalone).toHaveLength(2);
+  expect(groups.newInstalls).toHaveLength(1);
+});
+
+it("distinguishes missing performance samples from zero and rates thresholds", () => {
+  expect(rating("INP")).toBe("Waiting");
+  expect(rating("CLS", 0)).toBe("Good");
+  expect(rating("LCP", 2500)).toBe("Good");
+  expect(rating("INP", 500)).toBe("Needs improvement");
+  expect(rating("TTFB", 1801)).toBe("Poor");
 });
