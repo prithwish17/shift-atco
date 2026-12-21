@@ -175,13 +175,13 @@ function MemberSection({ title, members }: { title: string; members: ShiftRoster
 }
 
 function ShiftPanel({
-  exportActions,
+  panelActions,
   group,
   viewMode,
   gridModel,
   search,
 }: {
-  exportActions: ReactNode;
+  panelActions: ReactNode;
   group: ShiftRosterGroup | null;
   viewMode: ViewMode;
   gridModel: RosterGridModel | null;
@@ -194,21 +194,19 @@ function ShiftPanel({
   return (
     <Card className="overflow-hidden border-border/80 shadow-sm">
       <CardContent className="space-y-2 p-2">
+        <div className="flex flex-wrap items-center gap-1">
+          {group ? (
+            <p className={cn("px-1 text-muted-foreground", T.section)}>
+              <Users className="mr-1 inline h-3 w-3" />
+              {onDutyCount} on duty
+            </p>
+          ) : <Skeleton className="h-4 w-20" />}
+          {panelActions}
+        </div>
         {!group ? (
-          <div className="space-y-2 p-1">
-            <Skeleton className="h-4 w-24" />
-            <Skeleton className="h-40 w-full" />
-          </div>
+          <Skeleton className="h-40 w-full" />
         ) : (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-1">
-              <p className={cn("px-2 text-muted-foreground", T.section)}>
-                <Users className="mr-1 inline h-3 w-3" />
-                {onDutyCount} on duty
-              </p>
-              {exportActions}
-            </div>
-
             {/* The grid is the roster as published; the list is the flattened
                 fallback for dates that only exist as duty codes. */}
             {viewMode === "grid" && gridModel ? (
@@ -398,7 +396,20 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
   // there: Morning until 13:00, Afternoon until 19:00, then Night.  Also covers
   // arriving through the Live Board menu entry, which opens the page with
   // `?display=1` already set.
-  const openDisplay = () => setDisplayOpen(true);
+  const liveBoardButton = (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      onClick={() => setDisplayOpen(true)}
+      className="gap-1 rounded-full px-2 text-xs"
+      aria-label="Open Live Board"
+      title="Open Live Board"
+    >
+      <Monitor className="size-4" />
+      <span className="hidden sm:inline">Live Board</span>
+    </Button>
+  );
   useEffect(() => {
     if (displayOpen) setFollowLive(true);
   }, [displayOpen]);
@@ -619,7 +630,7 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
           </div>
 
           {/* Shift — icon, time and team on every tile, and which one is running */}
-          <div className="grid grid-cols-3 gap-1.5 sm:gap-2" role="radiogroup" aria-label="Shift">
+          <div className="flex gap-1.5 py-0.5 sm:gap-2" role="radiogroup" aria-label="Shift">
             {SHIFT_SLOTS.map((slot) => {
               const isSelected = selectedShift === slot.code;
               const teamLabel = shiftTeams[slot.code].join(" / ") || "—";
@@ -634,13 +645,13 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
                   onClick={() => setSelectedShift(slot.code)}
                   aria-label={`${slot.name} shift, ${formatShiftWindow(slot.window)}, Team ${teamLabel}${live ? ", on now" : ""}`}
                   className={cn(
-                    "relative flex min-w-0 select-none flex-col items-start gap-1 rounded-xl border p-1.5 text-left transition-all duration-150 sm:p-2.5",
+                    "relative flex min-w-0 flex-1 select-none flex-col items-start justify-center gap-1 rounded-xl border px-0.5 py-1.5 text-left min-[450px]:px-1.5 motion-safe:transition-[flex-grow,margin,background-color,border-color,box-shadow] motion-safe:duration-200 motion-safe:ease-out sm:p-2.5",
                     isSelected
-                      ? "border-primary bg-primary/[0.06] shadow-sm ring-1 ring-primary/30"
+                      ? "-my-0.5 grow-[1.18] border-primary bg-primary/[0.06] shadow-md shadow-primary/10 ring-1 ring-primary/30"
                       : "border-border/60 bg-card hover:border-border hover:bg-muted/40",
                   )}
                 >
-                  <div className="flex w-full items-center gap-1 sm:gap-1.5">
+                  <div className="flex w-full flex-col items-center gap-1 min-[450px]:flex-row sm:gap-1.5">
                     <span
                       className={cn(
                         "flex h-5 w-5 shrink-0 items-center justify-center rounded-md sm:h-6 sm:w-6 sm:rounded-lg",
@@ -649,10 +660,10 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
                     >
                       <ShiftIcon code={slot.code} className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
                     </span>
-                    <span className={cn("truncate tracking-tight", T.title)}>{slot.name}</span>
+                    <span className={cn("max-w-full tracking-tight", T.title, "max-[449px]:text-xs")}>{slot.name}</span>
                     {live && <NowTag className="ml-auto hidden sm:inline-flex" />}
                   </div>
-                  <div className="flex w-full flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <div className="flex w-full flex-wrap items-center justify-center gap-x-1.5 gap-y-0.5 min-[450px]:justify-start">
                     <span
                       className={cn(
                         "rounded-md px-1.5 py-0.5 font-semibold",
@@ -705,18 +716,6 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
             )}
 
             <div className="ml-auto flex shrink-0 items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={openDisplay}
-                className="h-9 gap-1.5 rounded-full px-3"
-                title="Show the roster full-window on a large screen"
-              >
-                <Monitor className="h-3.5 w-3.5" />
-                <span className={cn("hidden font-medium sm:inline", T.body)}>Display</span>
-              </Button>
-
               {gridModel && (
                 <ToggleGroup
                   type="single"
@@ -765,20 +764,26 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
                 ? "The rest of the month will appear here once a supervisor publishes the full month."
                 : "It will appear here once a supervisor publishes it."}
             </p>
+            {liveBoardButton}
           </CardContent>
         </Card>
       ) : (
         <ShiftPanel
-          exportActions={dateVisible && !visibilityLoading && !isError && boardGroup && (
-            <RosterExport
-              key={selectedDate + selectedShift}
-              date={selectedDateObj}
-              group={boardGroup}
-              teams={shiftTeams[activeSlot.code]}
-              model={gridModel}
-              derived={dayForSelectedDate?.source === "schedules"}
-            />
-          )}
+          panelActions={
+            <div className="ml-auto flex items-center gap-1">
+              {liveBoardButton}
+              {dateVisible && !visibilityLoading && !isError && boardGroup && (
+                <RosterExport
+                  key={selectedDate + selectedShift}
+                  date={selectedDateObj}
+                  group={boardGroup}
+                  teams={shiftTeams[activeSlot.code]}
+                  model={gridModel}
+                  derived={dayForSelectedDate?.source === "schedules"}
+                />
+              )}
+            </div>
+          }
           group={activeGroup}
           viewMode={viewMode}
           gridModel={gridModel}
