@@ -686,151 +686,41 @@ export default function EmployeeDashboard() {
 
         </div>
 
-        {scheduledTraineeMilestone && traineeMilestone && (
-          <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 shadow-sm dark:border-indigo-900/50 dark:bg-indigo-950/20">
-            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-200">
-                  <CalendarDays className="size-4" />
-                  <span className="text-sm md:text-[15px] font-semibold">Training Milestone</span>
-                </div>
-                <div className="mt-1 text-sm text-gray-900 dark:text-gray-100">
-                  {scheduledTraineeMilestone.label} on {scheduledTraineeMilestone.formattedDate}
-                </div>
-                <div className="mt-1 text-[11px] md:text-xs text-gray-600 dark:text-gray-300">
-                  Unit {traineeMilestone.unit || 'Not marked'}
-                </div>
-                <div className="mt-2 text-xs font-medium text-indigo-700 dark:text-indigo-200">
-                  Best of luck for your upcoming {scheduledTraineeMilestone.label}.
-                </div>
-              </div>
-              <span className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium ${scheduledTraineeMilestone.countdownClass}`}>
-                {scheduledTraineeMilestone.countdownLabel}
-              </span>
-            </div>
-          </div>
-        )}
-
-        <OjtDashboardSummary />
-
-        {/* ─── Leave Balance: what is left of each type, at a glance ─── */}
         <Board
-          to="/employee/leave-dashboard"
-          title="Leave Balance"
-          subtitle={`${currentYear} · days left of each type`}
-          icon={<FileText />}
-          iconClass="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400"
+          to="/employee/schedule"
+          title="Upcoming Duties"
+          subtitle="Next 7 days"
+          icon={<Calendar />}
+          iconClass="bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400"
         >
-          {leaveBalance.isLoading ? (
-            <div className="grid grid-cols-3 gap-3">
-              {[0, 1, 2].map((i) => (
-                <div key={i} className="flex flex-col items-center gap-2">
-                  <Skeleton className="size-[72px] rounded-full md:size-24" />
-                  <Skeleton className="h-3 w-16" />
-                </div>
-              ))}
-            </div>
-          ) : !employeeEmpId || !leaveBalance.hasRecord ? (
-            <p className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">
-              {!employeeEmpId
-                ? "Your profile has no employee ID yet, so balances cannot be matched."
-                : `No leave register entry for ${currentYear} yet.`}
-            </p>
-          ) : (
-            <>
-              <div className="grid grid-cols-3 gap-2 md:gap-4">
-                {leaveDonuts.map((donut) => (
-                  <div key={donut.key} className="flex flex-col items-center text-center">
-                    <DonutRing total={donut.total} segments={donut.segments} label={`${donut.label}: ${donut.value} of ${donut.total} left`}>
-                      <span className="text-lg font-bold leading-none text-gray-900 dark:text-gray-100 md:text-2xl">{donut.value}</span>
-                      <span className="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400 md:text-xs">of {donut.total}</span>
-                    </DonutRing>
-                    <div className="mt-2 flex items-center gap-1.5">
-                      <span className={cn("size-2 shrink-0 rounded-full", donut.dot)} />
-                      <span className="text-xs font-semibold text-gray-900 dark:text-gray-100 md:text-sm">
-                        <span className="md:hidden">{donut.key.toUpperCase()}</span>
-                        <span className="hidden md:inline">{donut.label}</span>
-                      </span>
-                    </div>
-                    <span className="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400 md:text-xs">{donut.legend}</span>
-                  </div>
-                ))}
+          <div className="grid grid-cols-7 gap-1">
+            {upcomingDuties.map((day) => (
+              <div
+                key={day.iso}
+                title={day.duty ? `${format(day.date, "EEE, dd MMM")}: ${day.description}` : `${format(day.date, "EEE, dd MMM")}: not published`}
+                className={cn(
+                  "flex min-w-0 flex-col items-center rounded-lg px-0.5 py-1.5",
+                  day.isToday ? "bg-blue-50 ring-1 ring-blue-200 dark:bg-blue-900/20 dark:ring-blue-800" : "",
+                )}
+              >
+                <span className={cn("text-[10px] font-medium uppercase", day.isToday ? "text-blue-600 dark:text-blue-400" : "text-gray-500 dark:text-gray-400")}>
+                  {day.isToday ? "Today" : format(day.date, "EEE")}
+                </span>
+                <span className="text-sm font-semibold leading-5 text-gray-900 dark:text-gray-100">{format(day.date, "d")}</span>
+                <span
+                  className={cn(
+                    "mt-1 w-full truncate rounded px-0.5 py-0.5 text-center text-[10px] font-bold leading-none",
+                    day.duty ? getDutyBadgeColor(day.duty.duty_code) : "bg-gray-50 text-gray-400 dark:bg-gray-800 dark:text-gray-500",
+                  )}
+                >
+                  {day.duty ? day.duty.duty_code : "—"}
+                </span>
               </div>
-
-              <p className="mt-3 text-center text-[10px] leading-tight text-gray-400 dark:text-gray-500">
-                Leave balances are updated as per SAP approval.
-              </p>
-
-              {firstExpiringCompOff && (
-                <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-900/20">
-                  <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                  <p className="text-xs leading-snug text-amber-800 dark:text-amber-200 md:text-sm">
-                    <span className="font-semibold">
-                      {leaveBalance.expiringCompOffs.length} comp off{leaveBalance.expiringCompOffs.length > 1 ? "s" : ""} expiring within a month.
-                    </span>{" "}
-                    {firstExpiringCompOff.expiryDate
-                      ? `First expires ${format(parseISO(firstExpiringCompOff.expiryDate), "dd MMM yyyy")}`
-                      : "First expires soon"}
-                    {firstExpiringCompOff.daysRemaining != null
-                      ? ` (${firstExpiringCompOff.daysRemaining} day${firstExpiringCompOff.daysRemaining === 1 ? "" : "s"} left)`
-                      : ""}
-                    .
-                  </p>
-                </div>
-              )}
-            </>
-          )}
+            ))}
+          </div>
         </Board>
 
-        {/* ─── Leave This Month + License ─── */}
         <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
-          <Board
-            to="/employee/leave-dashboard"
-            title="Leave This Month"
-            subtitle={format(now, "MMMM yyyy")}
-            icon={<CalendarDays />}
-            iconClass="bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-400"
-            extra={
-              <span className="text-right">
-                <span className="text-xl font-bold leading-none text-gray-900 dark:text-gray-100 md:text-2xl">{leaveThisMonth.totalDays}</span>
-                <span className="ml-1 text-xs text-gray-500 dark:text-gray-400">day{leaveThisMonth.totalDays === 1 ? "" : "s"}</span>
-              </span>
-            }
-          >
-            {leaveThisMonth.items.length === 0 ? (
-              <p className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">No approved leave this month.</p>
-            ) : (
-              <ul className="divide-y divide-gray-100 dark:divide-gray-800">
-                {leaveThisMonth.items.slice(0, 4).map((item) => {
-                  const startDate = parseISO(item.start);
-                  const endDate = parseISO(item.end);
-                  const isPast = isBefore(endDate, parseISO(today));
-                  return (
-                    <li key={item.key} className="flex items-center gap-3 py-2.5">
-                      <div className="flex size-10 shrink-0 flex-col items-center justify-center rounded-lg bg-emerald-50 leading-none text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
-                        <span className="text-sm font-bold">{format(startDate, "d")}</span>
-                        <span className="mt-0.5 text-[9px] font-semibold uppercase">{format(startDate, "MMM")}</span>
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-sm font-medium text-gray-900 dark:text-gray-100">{item.type}</div>
-                        <div className="text-[11px] text-gray-500 dark:text-gray-400 md:text-xs">
-                          {item.start === item.end
-                            ? format(startDate, "EEE, dd MMM")
-                            : `${format(startDate, "dd MMM")} – ${format(endDate, "dd MMM")}`}
-                          {isPast ? " · taken" : ""}
-                        </div>
-                      </div>
-                      <Pill tone="green">{item.days}d</Pill>
-                    </li>
-                  );
-                })}
-                {leaveThisMonth.items.length > 4 && (
-                  <li className="pt-2 text-xs text-gray-500 dark:text-gray-400">+{leaveThisMonth.items.length - 4} more</li>
-                )}
-              </ul>
-            )}
-          </Board>
-
           <Board
             to="/employee/licenses"
             title="License & Proficiency"
@@ -911,32 +801,78 @@ export default function EmployeeDashboard() {
               </div>
             )}
           </Board>
+
+          {/* ─── Leave Balance: what is left of each type, at a glance ─── */}
+          <Board
+            to="/employee/leave-dashboard"
+            title="Leave Balance"
+            subtitle={`${currentYear} · days left of each type`}
+            icon={<FileText />}
+            iconClass="bg-blue-100 text-blue-600 dark:bg-blue-900/40 dark:text-blue-400"
+          >
+            {leaveBalance.isLoading ? (
+              <div className="grid grid-cols-3 gap-3">
+                {[0, 1, 2].map((i) => (
+                  <div key={i} className="flex flex-col items-center gap-2">
+                    <Skeleton className="size-[72px] rounded-full md:size-24" />
+                    <Skeleton className="h-3 w-16" />
+                  </div>
+                ))}
+              </div>
+            ) : !employeeEmpId || !leaveBalance.hasRecord ? (
+              <p className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">
+                {!employeeEmpId
+                  ? "Your profile has no employee ID yet, so balances cannot be matched."
+                  : `No leave register entry for ${currentYear} yet.`}
+              </p>
+            ) : (
+              <>
+                <div className="grid grid-cols-3 gap-2 md:gap-4">
+                  {leaveDonuts.map((donut) => (
+                    <div key={donut.key} className="flex flex-col items-center text-center">
+                      <DonutRing total={donut.total} segments={donut.segments} label={`${donut.label}: ${donut.value} of ${donut.total} left`}>
+                        <span className="text-lg font-bold leading-none text-gray-900 dark:text-gray-100 md:text-2xl">{donut.value}</span>
+                        <span className="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400 md:text-xs">of {donut.total}</span>
+                      </DonutRing>
+                      <div className="mt-2 flex items-center gap-1.5">
+                        <span className={cn("size-2 shrink-0 rounded-full", donut.dot)} />
+                        <span className="text-xs font-semibold text-gray-900 dark:text-gray-100 md:text-sm">
+                          <span className="md:hidden">{donut.key.toUpperCase()}</span>
+                          <span className="hidden md:inline">{donut.label}</span>
+                        </span>
+                      </div>
+                      <span className="mt-0.5 text-[10px] text-gray-500 dark:text-gray-400 md:text-xs">{donut.legend}</span>
+                    </div>
+                  ))}
+                </div>
+
+                <p className="mt-3 text-center text-[10px] leading-tight text-gray-400 dark:text-gray-500">
+                  Leave balances are updated as per SAP approval.
+                </p>
+
+                {firstExpiringCompOff && (
+                  <div className="mt-4 flex items-start gap-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 dark:border-amber-800 dark:bg-amber-900/20">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                    <p className="text-xs leading-snug text-amber-800 dark:text-amber-200 md:text-sm">
+                      <span className="font-semibold">
+                        {leaveBalance.expiringCompOffs.length} comp off{leaveBalance.expiringCompOffs.length > 1 ? "s" : ""} expiring within a month.
+                      </span>{" "}
+                      {firstExpiringCompOff.expiryDate
+                        ? `First expires ${format(parseISO(firstExpiringCompOff.expiryDate), "dd MMM yyyy")}`
+                        : "First expires soon"}
+                      {firstExpiringCompOff.daysRemaining != null
+                        ? ` (${firstExpiringCompOff.daysRemaining} day${firstExpiringCompOff.daysRemaining === 1 ? "" : "s"} left)`
+                        : ""}
+                      .
+                    </p>
+                  </div>
+                )}
+              </>
+            )}
+          </Board>
         </div>
 
-        {/* ─── At a glance: pending requests, next holiday, duties this month ─── */}
-        <div className={cn("grid grid-cols-1 gap-4 md:gap-6", pendingLeaveRequests.length > 0 ? "sm:grid-cols-3" : "sm:grid-cols-2")}>
-          {pendingLeaveRequests.length > 0 && (
-            <Board
-              to="/employee/leave-history"
-              title="Pending Requests"
-              subtitle="Awaiting approval"
-              icon={<Clock />}
-              iconClass="bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400"
-              extra={<span className="text-xl font-bold text-gray-900 dark:text-gray-100 md:text-2xl">{pendingLeaveRequests.length}</span>}
-            >
-              <ul className="space-y-1">
-                  {pendingLeaveRequests.slice(0, 2).map((request) => (
-                    <li key={request.id} className="flex items-center justify-between gap-2 text-xs">
-                      <span className="truncate text-gray-700 dark:text-gray-300">
-                        {getLeaveTypeLabel(request.leave_type)} · {format(parseISO(request.start_date), "dd MMM")}
-                      </span>
-                      <Pill tone="amber">{request.status === "Pending WSO" ? "WSO" : "Supervisor"}</Pill>
-                    </li>
-                  ))}
-                </ul>
-            </Board>
-          )}
-
+        <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
           <Board
             to="/employee/holidays"
             title="Next Holiday"
@@ -977,39 +913,101 @@ export default function EmployeeDashboard() {
           </Board>
 
           <Board
-            to="/employee/schedule"
-            title="Upcoming Duties"
-            subtitle="Next 7 days"
-            icon={<Calendar />}
-            iconClass="bg-purple-100 text-purple-600 dark:bg-purple-900/40 dark:text-purple-400"
+            to="/employee/leave-dashboard"
+            title="Leave This Month"
+            subtitle={format(now, "MMMM yyyy")}
+            icon={<CalendarDays />}
+            iconClass="bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-400"
+            extra={
+              <span className="text-right">
+                <span className="text-xl font-bold leading-none text-gray-900 dark:text-gray-100 md:text-2xl">{leaveThisMonth.totalDays}</span>
+                <span className="ml-1 text-xs text-gray-500 dark:text-gray-400">day{leaveThisMonth.totalDays === 1 ? "" : "s"}</span>
+              </span>
+            }
           >
-            <div className="grid grid-cols-7 gap-1">
-              {upcomingDuties.map((day) => (
-                <div
-                  key={day.iso}
-                  title={day.duty ? `${format(day.date, "EEE, dd MMM")}: ${day.description}` : `${format(day.date, "EEE, dd MMM")}: not published`}
-                  className={cn(
-                    "flex min-w-0 flex-col items-center rounded-lg px-0.5 py-1.5",
-                    day.isToday ? "bg-blue-50 ring-1 ring-blue-200 dark:bg-blue-900/20 dark:ring-blue-800" : "",
-                  )}
-                >
-                  <span className={cn("text-[10px] font-medium uppercase", day.isToday ? "text-blue-600 dark:text-blue-400" : "text-gray-500 dark:text-gray-400")}>
-                    {day.isToday ? "Today" : format(day.date, "EEE")}
-                  </span>
-                  <span className="text-sm font-semibold leading-5 text-gray-900 dark:text-gray-100">{format(day.date, "d")}</span>
-                  <span
-                    className={cn(
-                      "mt-1 w-full truncate rounded px-0.5 py-0.5 text-center text-[10px] font-bold leading-none",
-                      day.duty ? getDutyBadgeColor(day.duty.duty_code) : "bg-gray-50 text-gray-400 dark:bg-gray-800 dark:text-gray-500",
-                    )}
-                  >
-                    {day.duty ? day.duty.duty_code : "—"}
-                  </span>
-                </div>
-              ))}
-            </div>
+            {leaveThisMonth.items.length === 0 ? (
+              <p className="py-4 text-center text-sm text-gray-500 dark:text-gray-400">No approved leave this month.</p>
+            ) : (
+              <ul className="divide-y divide-gray-100 dark:divide-gray-800">
+                {leaveThisMonth.items.slice(0, 4).map((item) => {
+                  const startDate = parseISO(item.start);
+                  const endDate = parseISO(item.end);
+                  const isPast = isBefore(endDate, parseISO(today));
+                  return (
+                    <li key={item.key} className="flex items-center gap-3 py-2.5">
+                      <div className="flex size-10 shrink-0 flex-col items-center justify-center rounded-lg bg-emerald-50 leading-none text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300">
+                        <span className="text-sm font-bold">{format(startDate, "d")}</span>
+                        <span className="mt-0.5 text-[9px] font-semibold uppercase">{format(startDate, "MMM")}</span>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-sm font-medium text-gray-900 dark:text-gray-100">{item.type}</div>
+                        <div className="text-[11px] text-gray-500 dark:text-gray-400 md:text-xs">
+                          {item.start === item.end
+                            ? format(startDate, "EEE, dd MMM")
+                            : `${format(startDate, "dd MMM")} – ${format(endDate, "dd MMM")}`}
+                          {isPast ? " · taken" : ""}
+                        </div>
+                      </div>
+                      <Pill tone="green">{item.days}d</Pill>
+                    </li>
+                  );
+                })}
+                {leaveThisMonth.items.length > 4 && (
+                  <li className="pt-2 text-xs text-gray-500 dark:text-gray-400">+{leaveThisMonth.items.length - 4} more</li>
+                )}
+              </ul>
+            )}
           </Board>
         </div>
+
+        {pendingLeaveRequests.length > 0 && (
+          <Board
+            to="/employee/leave-history"
+            title="Pending Requests"
+            subtitle="Awaiting approval"
+            icon={<Clock />}
+            iconClass="bg-amber-100 text-amber-600 dark:bg-amber-900/40 dark:text-amber-400"
+            extra={<span className="text-xl font-bold text-gray-900 dark:text-gray-100 md:text-2xl">{pendingLeaveRequests.length}</span>}
+          >
+            <ul className="space-y-1">
+                {pendingLeaveRequests.slice(0, 2).map((request) => (
+                  <li key={request.id} className="flex items-center justify-between gap-2 text-xs">
+                    <span className="truncate text-gray-700 dark:text-gray-300">
+                      {getLeaveTypeLabel(request.leave_type)} · {format(parseISO(request.start_date), "dd MMM")}
+                    </span>
+                    <Pill tone="amber">{request.status === "Pending WSO" ? "WSO" : "Supervisor"}</Pill>
+                  </li>
+                ))}
+              </ul>
+          </Board>
+        )}
+
+        {scheduledTraineeMilestone && traineeMilestone && (
+          <div className="rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 shadow-sm dark:border-indigo-900/50 dark:bg-indigo-950/20">
+            <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-200">
+                  <CalendarDays className="size-4" />
+                  <span className="text-sm md:text-[15px] font-semibold">Training Milestone</span>
+                </div>
+                <div className="mt-1 text-sm text-gray-900 dark:text-gray-100">
+                  {scheduledTraineeMilestone.label} on {scheduledTraineeMilestone.formattedDate}
+                </div>
+                <div className="mt-1 text-[11px] md:text-xs text-gray-600 dark:text-gray-300">
+                  Unit {traineeMilestone.unit || 'Not marked'}
+                </div>
+                <div className="mt-2 text-xs font-medium text-indigo-700 dark:text-indigo-200">
+                  Best of luck for your upcoming {scheduledTraineeMilestone.label}.
+                </div>
+              </div>
+              <span className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 text-xs font-medium ${scheduledTraineeMilestone.countdownClass}`}>
+                {scheduledTraineeMilestone.countdownLabel}
+              </span>
+            </div>
+          </div>
+        )}
+
+        <OjtDashboardSummary />
 
         {/* ─── Profile ─── */}
         <div>
