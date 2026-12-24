@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useLocation } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
+import { closeAnalyticsWindow } from "@/lib/analyticsWindow";
 import { featureOf, monitorAccount, record } from "@/lib/monitoring";
 
 export function Monitoring() {
@@ -19,5 +20,8 @@ export function Monitoring() {
     });
     return () => { active = false; void monitorAccount(); };
   }, [id, pathname]);
+
+  // Signing out or switching accounts ends the Cloudflare report window.
+  useEffect(() => closeAnalyticsWindow, [id]);
   return null;
 }

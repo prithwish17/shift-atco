@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { fetchSnapshot } from "./analyticsWorker";
+import { AccessRequired, fetchSnapshot, refreshDelay } from "./analyticsWorker";
 import { summarize } from "./monitoringReport";
 
 afterEach(() => { vi.unstubAllGlobals(); });
@@ -63,4 +63,22 @@ it("accepts a popup report only from the connected Worker window and request", a
   const result = await fetchSnapshot(origin, signal, popup);
   expect(result.rows).toEqual([]);
   expect(listeners.size).toBe(0);
+});
+
+it("separates a refused sign-in from an unreachable or failing Worker", async () => {
+  const get = (result: Promise<Response>) => {
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(result));
+    return fetchSnapshot(origin, signal).catch((e: unknown) => e);
+  };
+  expect(await get(Promise.resolve(new Response(null, { status: 403 })))).toMatchObject({ denied: true });
+  expect(await get(Promise.reject(new TypeError()))).toMatchObject({ denied: false });
+  const down = await get(Promise.resolve(new Response(null, { status: 503 })));
+  expect(down).not.toBeInstanceOf(AccessRequired);
+  expect(String(down)).toContain("503");
+});
+
+it("follows the Worker's cache expiry within 1 to 30 minutes", () => {
+  expect(refreshDelay(300_000, 0)).toBe(305_000);
+  expect(refreshDelay(0, 100_000)).toBe(60_000);
+  expect(refreshDelay(undefined, 0)).toBe(1_800_000);
 });

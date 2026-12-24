@@ -45,6 +45,22 @@ test("verifies Access identity and app audience before any report, with no Supab
   }
   const bridge = await worker.fetch(request(jwt, null, "/connect"), config);
   assert.equal(bridge.status, 200);
+  // Setup problems are explained in the sign-in window instead of a blank page.
+  for (const [jwtFor, change, status, text] of [
+    [jwt, { FREE_ONLY: "" }, 503, "FREE_ONLY"],
+    [jwt, { ACCESS_TEAM_DOMAIN: "example.com" }, 403, "ACCESS_TEAM_DOMAIN"],
+    [null, {}, 403, "not enabled"],
+    [await token("other@example.com"), {}, 403, "ACCESS_EMAIL"],
+    [await token(undefined, "1h", issuer, "wrong"), {}, 403, "ACCESS_AUD"],
+  ]) {
+    const page = await worker.fetch(request(jwtFor, null, "/connect"), { ...config, ...change });
+    assert.equal(page.status, status);
+    const body = await page.text();
+    assert.ok(body.includes(text), body);
+    assert.ok(!body.includes("@"));
+  }
+  assert.equal((await worker.fetch(request(jwt, null, "/connect"), { ...config, FREE_ONLY: "confirmed\n",
+    ACCESS_TEAM_DOMAIN: issuer + "/\n", ACCESS_AUD: " access-app\n" })).status, 200);
   assert.equal((await bridge.text()).includes(jwt), false);
   assert.equal(calls.length, 0);
   const response = await worker.fetch(request(jwt), config);
@@ -99,4 +115,31 @@ test("shares refreshes, limits reads during failures, drops private data and exp
   clock.mock.mockImplementation(() => first.next + 6 * 3600000);
   assert.equal((await (await restarted.fetch()).json()).posthog, null);
   assert.equal(upstream.mock.callCount(), 6);
+});
+
+test("retries only the failed source after five minutes", async t => {
+  const storage = new Map();
+  storage.put = storage.set;
+  const cache = new Reports({ storage }, env);
+  const start = 1700000000000;
+  const clock = t.mock.method(Date, "now", () => start);
+  let down = true;
+  const hosts = [];
+  t.mock.method(globalThis, "fetch", async url => {
+    const { hostname } = new URL(url);
+    hosts.push(hostname);
+    if (hostname === "sentry.io") return Response.json([]);
+    return down ? new Response(null, { status: 401 }) : Response.json({ results: [] });
+  });
+  const failed = await (await cache.fetch()).json();
+  assert.deepEqual(failed.errors, { posthog: "http_401" });
+  assert.equal(failed.next, start + 300000);
+  down = false;
+  clock.mock.mockImplementation(() => start + 300001);
+  const fixed = await (await cache.fetch()).json();
+  assert.equal(fixed.errors, undefined);
+  assert.equal(fixed.posthog.updated, start + 300001);
+  assert.equal(fixed.sentry.updated, start);
+  assert.equal(fixed.next, start + 1800000);
+  assert.deepEqual(hosts, ["us.posthog.com", "sentry.io", "us.posthog.com"]);
 });

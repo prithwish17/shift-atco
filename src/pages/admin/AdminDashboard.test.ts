@@ -16,7 +16,7 @@ vi.mock("@/hooks/useDashboardAccounts", () => ({
 vi.mock("@/hooks/useAnalyticsWorker", () => ({
   useAnalyticsWorker: () => ({
     configured: true, needsAccess: !state.connected,
-    data: state.connected ? { rows: [], posthog: { updated: 1, data: { rows: [] } }, sentry: { updated: 1, data: [] } } : undefined,
+    data: state.connected ? { rows: state.failed ? [{ key: "abcdef", signal: "roster", device: "Android", time: 1, vitals: {} }] : [], posthog: { updated: 1, data: { rows: [] } }, sentry: { updated: 1, data: [] } } : undefined,
   }),
 }));
 vi.mock("@/hooks/useUsers", () => ({ useApproveUser: () => ({}) }));
@@ -35,7 +35,7 @@ it.each(["loading", "failed", "ready"])("renders monitoring when accounts are %s
       createElement(QueryClientProvider, { client: new QueryClient() }, createElement(AdminDashboard))),
   );
   expect(html).toContain("Web Vitals");
-  expect(html).toContain(state.connected ? "No ATCORA activity" : "Connect with Cloudflare Access");
+  expect(html).toContain(state.failed ? "Unmatched account abcdef" : state.connected ? "No ATCORA activity" : "Connect with Cloudflare Access");
   expect(html).toContain("Used the app");
   expect(html).toContain("Missing from API");
   expect(html.includes("Account names and sign-ins are unavailable")).toBe(status === "failed");

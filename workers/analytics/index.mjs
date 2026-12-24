@@ -8,17 +8,27 @@ function teamKeys(issuer) {
   return keys.get(issuer);
 }
 
-async function verifyAccess(token, env) {
-  if (!token || token.length > 16384 || !env.ACCESS_AUD || !env.ACCESS_EMAIL ||
-      !/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(env.ACCESS_TEAM_DOMAIN || "")) return false;
-  const issuer = "https://" + env.ACCESS_TEAM_DOMAIN;
+// Pasted secrets often carry spaces or a line break.
+const clean = value => (value || "").trim();
+
+// Returns the reason for a refusal, or nothing when access is allowed.
+async function refusal(token, env) {
+  const team = clean(env.ACCESS_TEAM_DOMAIN).toLowerCase().replace(/^https:\/\//, "").replace(/\/$/, "");
+  const audience = clean(env.ACCESS_AUD);
+  const email = clean(env.ACCESS_EMAIL).toLowerCase();
+  if (!audience || !email || !/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(team)) {
+    return "The Worker secrets ACCESS_TEAM_DOMAIN, ACCESS_AUD or ACCESS_EMAIL are missing or invalid.";
+  }
+  if (!token || token.length > 16384) return "Cloudflare Access is not enabled for this address.";
+  const issuer = "https://" + team;
   try {
     const { payload } = await jwtVerify(token, teamKeys(issuer), {
-      algorithms: ["RS256"], issuer, audience: env.ACCESS_AUD,
+      algorithms: ["RS256"], issuer, audience,
       requiredClaims: ["exp", "sub", "iat", "email"],
     });
-    return typeof payload.email === "string" && payload.email.toLowerCase() === env.ACCESS_EMAIL.trim().toLowerCase();
-  } catch { return false; }
+    if (typeof payload.email === "string" && payload.email.toLowerCase() === email) return;
+    return "This email address does not match the Worker secret ACCESS_EMAIL.";
+  } catch { return "The sign-in could not be verified. Check the Worker secrets ACCESS_AUD and ACCESS_TEAM_DOMAIN, then sign in again."; }
 }
 
 // Keep the Access cookie first-party in this window. Only send report data to
@@ -28,25 +38,31 @@ function bridge(origins, headers) {
   headers["Content-Type"] = "text/html; charset=utf-8";
   headers["Content-Security-Policy"] = "default-src 'none'; script-src 'nonce-" + nonce + "'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'";
   return new Response(`<!doctype html><meta charset="utf-8"><title>ATCORA Analytics</title>
-    <h2>Cloudflare Access verified</h2><p id="status">Return to ATCORA. Keep this window open for automatic updates.</p>
+    <h2>Cloudflare Access verified</h2><p id="status">Loading the report…</p>
     <script nonce="${nonce}">
     const allowed = ${JSON.stringify(origins)};
-    if (!window.opener) document.getElementById("status").textContent = "Return to ATCORA and click Connect again.";
+    const show = text => { document.getElementById("status").textContent = text; };
+    let pending;
+    async function read() {
+      try {
+        const response = await fetch("/api/report", {redirect:"error", cache:"no-store"});
+        return { status: response.status, report: response.ok ? await response.json() : null };
+      } catch { return { status: 0, report: null }; }
+    }
+    const load = () => pending ??= read().finally(() => { pending = undefined; });
+    if (!window.opener) show("Return to ATCORA and click Connect again.");
     else {
-      let busy = false;
       window.addEventListener("message", async event => {
         if (event.source !== window.opener || !allowed.includes(event.origin) ||
-            event.data?.type !== "atcora:request" || busy) return;
-        busy = true;
-        let report = null;
-        try {
-          const response = await fetch("/api/report", {redirect:"error", cache:"no-store"});
-          if (response.ok) report = await response.json();
-        } catch {}
-        event.source.postMessage({type:"atcora:response", id:event.data.id, report}, event.origin);
-        busy = false;
+            event.data?.type !== "atcora:request") return;
+        event.source.postMessage({type:"atcora:response", id:event.data.id, ...await load()}, event.origin);
       });
-      for (const origin of allowed) window.opener.postMessage({type:"atcora:ready"}, origin);
+      // Deliver the first report now. A phone can suspend this window once it is left.
+      load().then(result => {
+        for (const origin of allowed) window.opener?.postMessage({type:"atcora:ready", ...result}, origin);
+        show(result.report ? "Report sent. Return to ATCORA and keep this window open for automatic updates."
+          : "The report could not be loaded (" + (result.status || "network error") + "). Return to ATCORA and try again later.");
+      });
     }
     </script>`, { headers });
 }
@@ -65,8 +81,14 @@ export default {
     }
     if (!["/api/report", "/connect"].includes(url.pathname) || url.search) return reject(404);
     if (request.method !== "GET") return reject(405);
-    if (env.FREE_ONLY !== "confirmed") return reject(503);
-    if (!await verifyAccess(request.headers.get("Cf-Access-Jwt-Assertion"), env)) return reject(403);
+    // Explain setup problems in the sign-in window, which would otherwise be blank.
+    const explain = (status, reason) => url.pathname === "/connect"
+      ? new Response("ATCORA Analytics is not connected.\n\n" + reason, { status,
+        headers: { ...headers, "Content-Type": "text/plain; charset=utf-8", "X-Content-Type-Options": "nosniff" } })
+      : reject(status);
+    if (clean(env.FREE_ONLY) !== "confirmed") return explain(503, "The Worker secret FREE_ONLY is not set to confirmed.");
+    const refused = await refusal(request.headers.get("Cf-Access-Jwt-Assertion"), env);
+    if (refused) return explain(403, refused);
     if (url.pathname === "/connect") return bridge(origins, headers);
     try {
       // All regions use a single cache. Never forward the Access assertion.
@@ -107,9 +129,10 @@ const signals = new Set(["home", "roster", "leave", "exchange", "night", "availa
   "attendance", "announcements", "duties", "installed", "standalone", "vitals", "error"]);
 const devices = new Set(["Android", "iOS", "Windows", "Mac", "Other"]);
 async function posthog(env) {
-  if (!/^\d+$/.test(env.POSTHOG_PROJECT_ID)) throw new ReportFailure("invalid_project");
+  const project = clean(env.POSTHOG_PROJECT_ID);
+  if (!/^\d+$/.test(project)) throw new ReportFailure("invalid_project");
   const region = env.POSTHOG_REGION === "eu" ? "eu" : "us";
-  const result = await provider(`https://${region}.posthog.com/api/projects/${env.POSTHOG_PROJECT_ID}/query/`,
+  const result = await provider(`https://${region}.posthog.com/api/projects/${project}/query/`,
     env.POSTHOG_API_KEY, { query: { kind: "HogQLQuery", query } });
   if (!Array.isArray(result.results) || result.error || result.results.length > 10000) throw new ReportFailure("invalid_query_result");
   const rows = [];
@@ -126,8 +149,9 @@ async function posthog(env) {
 }
 
 async function sentry(env) {
-  if (!env.SENTRY_ORG || !/^[a-z0-9-]+$/.test(env.SENTRY_ORG) || !/^\d+$/.test(env.SENTRY_PROJECT_ID)) throw new ReportFailure("invalid_project");
-  const url = new URL(`https://sentry.io/api/0/organizations/${env.SENTRY_ORG}/issues/`);
+  const org = clean(env.SENTRY_ORG);
+  if (!/^[a-z0-9-]+$/.test(org) || !/^\d+$/.test(env.SENTRY_PROJECT_ID)) throw new ReportFailure("invalid_project");
+  const url = new URL(`https://sentry.io/api/0/organizations/${org}/issues/`);
   url.search = new URLSearchParams({ project: env.SENTRY_PROJECT_ID, statsPeriod: "7d",
     query: "is:unresolved issue.category:error", sort: "date", limit: "25" });
   const issues = await provider(url, env.SENTRY_TOKEN);
@@ -140,6 +164,8 @@ async function sentry(env) {
 }
 
 const TTL = 30 * 60 * 1000;
+// Recover soon after a failure or a corrected secret, without rereading a healthy source.
+const RETRY = 5 * 60 * 1000;
 const MAX_AGE = 6 * 60 * 60 * 1000;
 export class Reports {
   constructor(state, env) {
@@ -158,25 +184,37 @@ export class Reports {
     const previous = await this.storage.get("snapshot");
     // Discard only the old failed snapshot whose requests never left the Worker.
     if (previous && previous.next > now && previous.schema === 2) return previous.body;
-    const next = now + TTL;
     const old = previous ? JSON.parse(previous.body) : {};
     const fallback = source => old[source]?.updated > now - MAX_AGE
       ? { ...old[source], stale: true } : null;
-    const report = { next, posthog: fallback("posthog"), sentry: fallback("sentry") };
+    const report = { next: now + RETRY, posthog: fallback("posthog"), sentry: fallback("sentry") };
     // Persist the cooldown before network I/O, even if the instance is evicted.
-    await this.storage.put("snapshot", { schema: 2, next, body: JSON.stringify(report) });
+    await this.storage.put("snapshot", { schema: 2, next: report.next, body: JSON.stringify(report) });
+    const due = [];
+    let limited = false;
     await Promise.all([posthog, sentry].map(async load => {
       const source = load === posthog ? "posthog" : "sentry";
+      const last = old[source];
+      if (last && !last.stale && last.updated + TTL > now) {
+        report[source] = last;
+        due.push(last.updated + TTL);
+        return;
+      }
       try {
         report[source] = { updated: now, data: await load(this.env), stale: false };
+        due.push(now + TTL);
       } catch (error) {
         const code = error instanceof ReportFailure ? error.message :
           error?.name === "TimeoutError" ? "timeout" : "request_failed";
         (report.errors ??= {})[source] = code;
+        limited ||= code === "http_429";
+        due.push(now + RETRY);
       }
     }));
+    // Respect a provider's rate limit with the full wait.
+    report.next = limited ? now + TTL : Math.min(...due);
     const body = JSON.stringify(report);
-    await this.storage.put("snapshot", { schema: 2, next, body });
+    await this.storage.put("snapshot", { schema: 2, next: report.next, body });
     return body;
   }
 }

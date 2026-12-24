@@ -42,7 +42,10 @@ export function MonitoringReport({ users, updatedAt, accountState }: {
   const [loading, setLoading] = useState(false);
 
   const byKey = accountState === "ready" && directory?.users === users ? directory.byKey : null;
-  const { rows, unmatched } = useMemo(() => employeeReport(source, byKey), [source, byKey]);
+  // Without the account list, show team totals with unnamed accounts instead of nothing.
+  const unnamed = accountState === "unavailable";
+  const { rows, unmatched } = useMemo(() => unnamed ? { rows: source, unmatched: true } : employeeReport(source, byKey),
+    [source, byKey, unnamed]);
   const report = useMemo(() => summarize(rows), [rows]);
   const hasReport = !!(manual || snapshot?.posthog);
   useEffect(() => {
@@ -76,16 +79,18 @@ export function MonitoringReport({ users, updatedAt, accountState }: {
       Employee analytics · <strong>{users.filter(includedEmployee).length} registered accounts in the API</strong>
       {" · "}{users.filter(u => u.missing).length} missing from the API excluded.
     </p>}
-    {hasReport && !byKey && <p role="status">Employee usage requires a matched account list.</p>}
+    {hasReport && !byKey && <p role="status">{unnamed
+      ? "The account list could not be loaded. Showing all recorded activity without names, including accounts missing from the API."
+      : "Matching activity to employees…"}</p>}
     {hasReport && byKey && unmatched && <p role="status">Unmatched activity excluded. The inactivity list is unavailable.</p>}
-    <UsagePeople users={users} rows={rows} available={hasReport && !!byKey}
+    <UsagePeople users={users} rows={rows} available={hasReport && (!!byKey || unnamed)}
       byKey={byKey}
       reportTime={!unmatched && !manual && !worker.error && !snapshot?.errors?.posthog && snapshot?.posthog &&
         !snapshot.posthog.stale && !snapshot.posthog.data.truncated ? snapshot.posthog.updated : null}
       updatedAt={updatedAt} accountState={accountState} manual={!!manual} />
     {worker.needsAccess && <div className="space-y-2 rounded-lg bg-muted/50 p-3">
       <Button size="sm" onClick={worker.connect}>Connect with Cloudflare Access</Button>
-      <p className="text-xs text-muted-foreground" role="status">{worker.notice || "Sign in to see team usage, installs and performance. You can view sign-ins above without connecting."}</p>
+      <p className="text-xs text-muted-foreground" role="status">{worker.notice || (snapshot ? "Updates have paused and the last report is shown. Connect again to resume." : "Sign in to see team usage, installs and performance. You can view sign-ins above without connecting.")}</p>
     </div>}
     <div className="flex flex-wrap items-center gap-2">
       <h3 className="mr-auto font-semibold">Web Vitals</h3>
@@ -110,8 +115,11 @@ export function MonitoringReport({ users, updatedAt, accountState }: {
     </div>
     <p className="text-xs text-muted-foreground">Lower is better. For team results, 75% of measurements were this fast or better. Waiting means the browser has no measurement yet.</p>
     {worker.configured ? <div className="space-y-3 rounded-lg border p-3">
-      <h4 className="font-semibold">Cloudflare · Last 7 days</h4>
-      <p className="text-xs text-muted-foreground">Checks every 30 minutes while this dashboard is visible. All admins share a cached report.</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h4 className="font-semibold">Cloudflare · Last 7 days</h4>
+        {!worker.needsAccess && <Button size="sm" variant="outline" disabled={worker.isFetching} onClick={() => void worker.refetch()}>Refresh</Button>}
+      </div>
+      <p className="text-xs text-muted-foreground">Checks every 30 minutes while this dashboard is visible, or sooner after a failed refresh. All admins share a cached report.</p>
       {worker.isFetching && <p role="status">Checking for updates…</p>}
       {worker.error && !worker.needsAccess && <p role="alert" className="text-destructive">{worker.error.message} {snapshot && "Showing the previous snapshot."}</p>}
       {snapshot && <div className="grid gap-3 sm:grid-cols-2">
@@ -119,9 +127,10 @@ export function MonitoringReport({ users, updatedAt, accountState }: {
           <p className="font-medium">PostHog activity</p>
           <p className="text-xs text-muted-foreground">{updated(snapshot.posthog)}</p>
           {snapshot.errors?.posthog && <p className="text-xs text-destructive">Refresh failed · {snapshot.errors.posthog}</p>}
-          {snapshot.posthog && byKey && !manual && <p className="mt-1">{rows.length.toLocaleString()} employee activity records</p>}
+          {snapshot.posthog && (byKey || unnamed) && !manual && <p className="mt-1">{rows.length.toLocaleString()} {unnamed ? "activity records" : "employee activity records"}</p>}
           {snapshot.posthog && !snapshot.errors?.posthog && !snapshot.rows.length && (
-            <p className="mt-1 text-xs text-muted-foreground">No ATCORA activity in this report yet. New activity can take up to 30 minutes to appear.</p>
+            <p className="mt-1 text-xs text-muted-foreground">No ATCORA activity in this report yet. {posthogEnabled ? "New activity can take up to 30 minutes to appear."
+              : "This browser is not sending activity. Check the PostHog build settings and the browser's tracking opt-out."}</p>
           )}
           {snapshot.posthog?.data.truncated && <p role="alert">Result limit reached. Earlier activity may be missing.</p>}
         </section>
