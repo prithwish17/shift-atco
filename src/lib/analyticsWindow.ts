@@ -10,6 +10,12 @@ export function openAnalyticsWindow(url: string) {
   return current;
 }
 
+// Phones can reload this page while the admin is reading the sign-in code.
+// Take the window back when it reports in, instead of ignoring it.
+export function adoptAnalyticsWindow(window: Window) {
+  current = window;
+}
+
 export function closeAnalyticsWindow() {
   current?.close();
   current = null;

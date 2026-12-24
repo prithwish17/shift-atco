@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { AccessRequired, analyticsOrigin, fetchSnapshot, readSnapshot, refreshDelay } from "@/lib/analyticsWorker";
-import { analyticsWindow, openAnalyticsWindow } from "@/lib/analyticsWindow";
+import { adoptAnalyticsWindow, analyticsWindow, openAnalyticsWindow } from "@/lib/analyticsWindow";
 
 const origin = import.meta.env.VITE_ANALYTICS_WORKER_URL;
 
@@ -28,8 +28,9 @@ export function useAnalyticsWorker() {
     if (!enabled) return;
     async function ready(event: MessageEvent) {
       const popup = analyticsWindow();
-      if (!popup || event.source !== popup || event.origin !== analyticsOrigin(origin) ||
+      if (!event.source || (popup && event.source !== popup) || event.origin !== analyticsOrigin(origin) ||
           event.data?.type !== "atcora:ready") return;
+      adoptAnalyticsWindow(event.source as Window);
       setNotice("");
       // The first report arrives with the sign-in, because phones suspend the
       // Cloudflare window as soon as the admin returns to this one.
@@ -53,5 +54,6 @@ export function useAnalyticsWorker() {
   // Losing contact keeps the last report on screen. An explicit refusal clears it.
   const denied = query.error instanceof AccessRequired && query.error.denied;
   return { ...query, data: enabled && !denied ? query.data : undefined,
-    configured: Boolean(origin), needsAccess, notice, connect };
+    configured: Boolean(origin), needsAccess, connect,
+    notice: notice || (needsAccess && query.error instanceof AccessRequired && query.error.reason) || "" };
 }

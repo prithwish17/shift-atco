@@ -21,12 +21,12 @@ export function analyticsOrigin(origin: string) {
 
 export class AccessRequired extends Error {
   // denied: Cloudflare answered and refused, rather than being unreachable.
-  constructor(readonly denied = false) { super("Sign in to Cloudflare Access to view the team report."); }
+  constructor(readonly denied = false, readonly reason = "") { super("Sign in to Cloudflare Access to view the team report."); }
 }
 
 // Only a refusal is fixed by signing in again. Report other failures as they are.
 function failure(status?: number) {
-  if (!status) return new AccessRequired();
+  if (!status) return new AccessRequired(false, "You are signed in, but Cloudflare could not load the report. Try connecting again in a few minutes.");
   if (status === 401 || status === 403) return new AccessRequired(true);
   return new Error(`Cloudflare reporting is unavailable (${status}).`);
 }
@@ -34,7 +34,10 @@ function failure(status?: number) {
 function viaWindow(popup: Window, origin: string, signal: AbortSignal) {
   return new Promise<Snapshot>((resolve, reject) => {
     const id = crypto.randomUUID();
-    const timeout = window.setTimeout(fail, 20000);
+    const timeout = window.setTimeout(() => {
+      cleanup();
+      reject(new AccessRequired(false, "The Cloudflare window did not answer. Phones can pause it in the background. Connect again, or use a computer."));
+    }, 20000);
     function cleanup() {
       clearTimeout(timeout);
       window.removeEventListener("message", receive);
