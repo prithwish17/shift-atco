@@ -33,6 +33,7 @@ import RosterExport from "./RosterExport";
 import RosterDisplayMode from "@/components/roster/RosterDisplayMode";
 import { ROSTER_TYPE as T } from "@/components/roster/typography";
 import { useAuth } from "@/contexts/AuthContext";
+import { onClockCorrection, serverNow } from "@/lib/serverClock";
 import { FIRST_HALF_LAST_DAY, useRosterVisibility } from "@/hooks/useRosterPublication";
 import { useShiftRoster } from "@/hooks/useShiftRoster";
 import { useUserProfile } from "@/hooks/useUsers";
@@ -244,7 +245,7 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
   const [search, setSearch] = useState("");
   // Opens on the shift that is actually running, so the first thing shown is
   // the shift in progress rather than always Morning.
-  const [selectedShift, setSelectedShift] = useState<ShiftCode>(() => getCurrentShiftCode());
+  const [selectedShift, setSelectedShift] = useState<ShiftCode>(() => getCurrentShiftCode(serverNow()));
   // The grid is the roster as it is actually published, so it is the default.
   const [viewMode, setViewMode] = useState<ViewMode>("grid");
   // Display mode: the roster full-window for a wall monitor.  Kept in the URL
@@ -356,18 +357,23 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
   // the tag moves on at a shift change without a reload.
   // Ticks on the minute (not a minute after the page opened), so at 13:00:00
   // the wall screen moves to the Afternoon roster then, not up to 59s later.
-  const [now, setNow] = useState(() => new Date());
+  // Uses the server's time, because a TV with a fast clock also changed shift early.
+  const [now, setNow] = useState(serverNow);
   useEffect(() => {
     let timer = 0;
     const tick = () => {
-      const current = new Date();
+      window.clearTimeout(timer);
+      const current = serverNow();
       setNow(current);
       const msToNextMinute = 60_000 - (current.getSeconds() * 1000 + current.getMilliseconds());
       timer = window.setTimeout(tick, msToNextMinute + 50);
     };
-    const first = new Date();
-    timer = window.setTimeout(tick, 60_000 - (first.getSeconds() * 1000 + first.getMilliseconds()) + 50);
-    return () => window.clearTimeout(timer);
+    tick();
+    const stop = onClockCorrection(tick);
+    return () => {
+      stop();
+      window.clearTimeout(timer);
+    };
   }, []);
   const liveShift = useMemo(() => {
     const code = getCurrentShiftCode(now);

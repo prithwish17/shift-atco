@@ -8,6 +8,11 @@
   --blue: #87c6ff;
   --mint: #72dfcb;
   --gold: #ffcf79;
+  --plr: #cdb5ff;
+  --alpha: #ffb08f;
+  --rsr-tint: #87c6ff1f;
+  --plr-tint: #b493ff2b;
+  --alpha-tint: #ff935f26;
   --gap: 1.15vmin;
   font-family: "Roboto Condensed Variable", sans-serif;
   position: fixed;
@@ -34,6 +39,11 @@
   --blue: #095da6;
   --mint: #006957;
   --gold: #8b5000;
+  --plr: #6438ad;
+  --alpha: #a33a10;
+  --rsr-tint: #2f8be01c;
+  --plr-tint: #8a55e01f;
+  --alpha-tint: #f0713021;
 }
 
 .rd-header, .rd-shift, .rd-command, .rd-command section {
@@ -135,9 +145,18 @@
 }
 .rd-matrix tbody th { color: var(--accent); font-size: .95em; background: color-mix(in srgb, var(--accent) 5%, transparent); }
 .rd-matrix tbody tr:nth-child(even) { background: var(--stripe); }
-.rd-matrix td[rowspan]:not([rowspan="1"]) { background: var(--panel); }
+.rd-matrix td[rowspan]:not([rowspan="1"]) { background-color: var(--panel); }
 .rd-matrix .rd-person { display: block; }
 .rd-matrix .rd-person + .rd-person { border-top: 1px solid var(--line); margin-top: .13em; padding-top: .13em; }
+/* RSR, PLR and ACC A each have a colour. The tint is an image layer, so row
+   stripes and spanning cells keep their own background underneath. */
+.rd-units [data-group="rsr"] { --accent: var(--blue); --tint: var(--rsr-tint); }
+.rd-units [data-group="acc-plr"] { --accent: var(--plr); --tint: var(--plr-tint); }
+.rd-units [data-group="acc-alpha"] { --accent: var(--alpha); --tint: var(--alpha-tint); }
+.rd-units td:is([data-group="rsr"], [data-group="acc-plr"], [data-group="acc-alpha"]) {
+  background-image: linear-gradient(var(--tint), var(--tint));
+}
+.rd-units thead th[data-group] { border-top: .16em solid var(--accent); }
 /* Reserve room for stacked names when all Alpha assignments share a column. */
 .rd-units[data-single-alpha="true"] td[data-group="acc-alpha"] { width: 20%; }
 .rd-matrix td[data-group="remark"] { color: var(--quiet); font-size: .8em; }

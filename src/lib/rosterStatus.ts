@@ -61,6 +61,11 @@ function memberName(member: ShiftRosterMember) {
   return parsePersonCell(member.name).name || member.name;
 }
 
+/** Leave rows inherit "1st Half" / "2nd Half" from the sheet's night columns. */
+function leaveDetail(detail?: string) {
+  return detail?.replace(/\(?\b(1st|2nd|first|second)[\s-]*half\b\)?/gi, "").replace(/^[\s·,/-]+|[\s·,/-]+$/g, "");
+}
+
 export function buildStatusBoxes(model: RosterGridModel | null, group: ShiftRosterGroup | null): StatusBox[] {
   const leave = new EntryList();
   const sar = new EntryList();
@@ -69,8 +74,9 @@ export function buildStatusBoxes(model: RosterGridModel | null, group: ShiftRost
 
   if (model) {
     model.chips.forEach((bucket) => {
-      const target = bucket.key === "SAR" ? sar : leave;
-      bucket.people.forEach((person) => target.add(personName(person), person.timeWindow));
+      bucket.people.forEach((person) => bucket.key === "SAR"
+        ? sar.add(personName(person), person.timeWindow)
+        : leave.add(personName(person), leaveDetail(person.timeWindow)));
     });
 
     // SAR rated: everyone working this shift whose rating carries the suffix.
@@ -100,7 +106,7 @@ export function buildStatusBoxes(model: RosterGridModel | null, group: ShiftRost
   }
 
   if (group) {
-    group.onLeave.forEach((member) => leave.add(memberName(member), member.duty || member.position));
+    group.onLeave.forEach((member) => leave.add(memberName(member), leaveDetail(member.duty) || leaveDetail(member.position)));
     group.extraDuty.forEach((member) => ope.add(memberName(member), member.position));
     group.dutyChange.forEach((member) => change.add(memberName(member), member.position));
     // Without a grid the rating suffix is the only SAR signal.

@@ -60,19 +60,19 @@ function compactUnits(section: GridSection): GridSection {
 
 function Matrix({ section: source }: { section: GridSection }) {
   const section = compactUnits(source);
-  const headings: { label: string; span: number }[] = [];
+  const headings: { label: string; group: string; span: number }[] = [];
   for (const column of section.columns) {
     const last = headings[headings.length - 1];
     if (last?.label === column.label) last.span++;
-    else headings.push({ label: column.label, span: 1 });
+    else headings.push({ label: column.label, group: column.group, span: 1 });
   }
   return (
     <table data-single-alpha={section.columns.filter(column => column.group === "acc-alpha").length === 1} className={`rd-matrix rd-${section.key}`} aria-label={section.title}>
       <thead>
         <tr>
           <th scope="col">{section.title}</th>
-          {headings.map(({ label, span }) => (
-            <th key={label} scope="col" colSpan={span}>{label.replace(" · ", " ")}</th>
+          {headings.map(({ label, group, span }) => (
+            <th key={label} data-group={group} scope="col" colSpan={span}>{label.replace(" · ", " ")}</th>
           ))}
         </tr>
       </thead>

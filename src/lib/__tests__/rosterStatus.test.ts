@@ -65,6 +65,15 @@ describe("buildStatusBoxes", () => {
     expect(box(boxes, "sar")!.entries).toEqual([{ key: "RAJ", name: "RAJ", detail: "UBN" }]);
   });
 
+  it("shows no half on leave, but keeps the kind of leave", () => {
+    const boxes = buildStatusBoxes(null, group({
+      onLeave: [member("A", "1st Half", "2nd Half"), member("B", "", "(1st half)"), member("C", "CL", "2ND HALF"), member("D", "", "CL (1st Half)")],
+      extraDuty: [member("E", "1st Half")],
+    }));
+    expect(box(boxes, "leave")!.entries.map(e => e.detail)).toEqual([undefined, undefined, "CL", "CL"]);
+    expect(box(boxes, "ope")!.entries[0].detail).toBe("1st Half");
+  });
+
   it("drops the sheet's row labels (Duty, Special) as details", () => {
     const boxes = buildStatusBoxes(null, group({
       onLeave: [member("RANJIT KUMAR", "", "Duty")],
