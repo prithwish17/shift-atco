@@ -4,7 +4,7 @@ import { DashboardLayout } from "@/components/DashboardLayout";
 import { Board, DonutRing, Pill } from "@/components/dashboard/Board";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Users, CheckCircle, Settings, History, AlertCircle, RefreshCw, CalendarDays, Clock, Terminal, ClipboardList, Trash2, UserCheck, GraduationCap, Languages, Stethoscope, Shield } from "lucide-react";
+import { Users, CheckCircle, Settings, History, AlertCircle, RefreshCw, CalendarDays, Clock, Terminal, ClipboardList, UserCheck, GraduationCap, Languages, Stethoscope, Shield } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useFetchSchedule } from "@/hooks/useEmployeeSchedules";
 import { supabase } from "@/integrations/supabase/client";
@@ -13,9 +13,9 @@ import { useElApiUrl, useSyncElData } from "@/hooks/useElData";
 import { useTeamCodeApiUrl, useSyncTeamCode } from "@/hooks/useTeamCodeSync";
 import { useEmployeeDataApiUrl, useSyncEmployeeData } from "@/hooks/useEmployeeDataSync";
 import { ActivityOverview } from "./AccountOverview";
+import { RosterPurge } from "./RosterPurge";
 import { loginLabel, useDashboardAccounts, type DashboardAccount } from "@/hooks/useDashboardAccounts";
 import { useApproveUser } from "@/hooks/useUsers";
-import { rosterCutoff, rosterRetentionDays } from "@/lib/rosterRetention";
 import { scheduleKeys, SCHEDULE_QUERY_OPTIONS } from "@/lib/scheduleQueryConfig";
 import { invokeEdgeFunction } from "@/lib/invokeEdgeFunction";
 
@@ -95,9 +95,6 @@ export default function AdminDashboard() {
   const syncRatingData = useAdminEdgeSync("fetch-rating-data", [["rating-sync-data"]]);
   const [apiLogs, setApiLogs] = useState<LogEntry[]>([]);
   const [logsLoading, setLogsLoading] = useState(true);
-  const [purging, setPurging] = useState(false);
-  const cutoffStr = rosterCutoff();
-  const [purgeResult, setPurgeResult] = useState<{ count: number; cutoff: string } | null>(null);
 
   const { data: scheduleHealth, isLoading: scheduleHealthLoading, isError: healthError, refetch: refetchScheduleHealth } = useQuery({
     queryKey: scheduleKeys.health(),
@@ -804,60 +801,7 @@ export default function AdminDashboard() {
           </div>
         </Board>
 
-        <Board title="Purge Old Roster Data" icon={<Trash2 />}
-          iconClass="bg-red-100 text-red-600 dark:bg-red-900/40 dark:text-red-400">
-          <div className="space-y-3">
-            <p className="text-sm text-muted-foreground">
-              This will permanently delete all rows in the <code className="bg-muted px-1 py-0.5 rounded text-xs">rosters</code> table
-              with a date before{" "}
-              <strong>{cutoffStr}</strong> (IST). Records on that date are kept.
-            </p>
-            <Button
-              variant="destructive"
-              disabled={purging}
-              onClick={async () => {
-                if (!confirm(`Delete all roster data before ${cutoffStr} (IST)? This cannot be undone.`)) return;
-                setPurging(true);
-                setPurgeResult(null);
-                try {
-                  const { count, error } = await (supabase as any)
-                    .from("rosters")
-                    .delete({ count: "exact" })
-                    .lt("date", cutoffStr);
-                  if (error) throw error;
-                  setPurgeResult({ count: count ?? 0, cutoff: cutoffStr });
-                } catch (err: any) {
-                  setPurgeResult({ count: -1, cutoff: err.message });
-                } finally {
-                  setPurging(false);
-                }
-              }}
-              className="h-auto w-full whitespace-normal sm:w-auto"
-            >
-              {purging ? (
-                <>
-                  <RefreshCw className="mr-2 h-4 w-4 animate-spin" />
-                  Deleting…
-                </>
-              ) : (
-                <>
-                  <Trash2 className="mr-2 h-4 w-4" />
-                  Delete Roster Data Older Than {rosterRetentionDays} Days
-                </>
-              )}
-            </Button>
-            {purgeResult && purgeResult.count >= 0 && (
-              <p className="text-sm text-green-600 flex items-center gap-1">
-                <CheckCircle className="h-4 w-4" /> Deleted {purgeResult.count} rows (before {purgeResult.cutoff})
-              </p>
-            )}
-            {purgeResult && purgeResult.count < 0 && (
-              <p className="text-sm text-red-600 flex items-center gap-1">
-                <AlertCircle className="h-4 w-4" /> {purgeResult.cutoff}
-              </p>
-            )}
-          </div>
-        </Board>
+        <RosterPurge />
       </div>
     </DashboardLayout>
   );
