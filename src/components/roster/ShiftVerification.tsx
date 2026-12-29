@@ -8,7 +8,7 @@ import type { RosterEntry } from "@/hooks/useRosters";
 
 type Answer = "pending" | "published" | "match" | "different";
 const labels = {
-  unknown: "Publication unconfirmed",
+  unknown: "Shift Roster published on WhatsApp?",
   pending: "Reported as not yet published",
   published: "Published · Match unverified",
   verified: "Employees confirm a match",
@@ -16,6 +16,13 @@ const labels = {
   outdated: "May be outdated · Check WhatsApp",
   conflict: "Conflicting reports · Check WhatsApp",
 };
+const personalStatus: Record<Answer, string> = {
+  pending: "You reported it’s not published yet",
+  published: "Shift Roster published on WhatsApp",
+  match: "You confirmed a match",
+  different: labels.disputed,
+};
+
 interface Summary {
   state: keyof typeof labels;
   eligible: boolean;
@@ -105,20 +112,22 @@ export default function ShiftVerification({ date, shift, userId, rows }: Props) 
   const { mine, state, eligible, published, issues } = data;
   const outdated = state === "outdated";
   const warn = issues > 0 || state === "conflict";
-  const ask = eligible && (editing || (!mine && data.prompt && state !== "verified"));
+  const showPrompt = state === "unknown" || (data.prompt && state !== "verified");
+  const ask = eligible && (editing || (!mine && showPrompt));
   const compare = eligible && !editing && mine === "published" && data.compare && !skip;
   const Icon = warn ? AlertTriangle : state === "verified" ? CheckCircle2 : MessageCircle;
   const count = `${published} reported publication${issues ? " · " + issues + (issues === 1 ? " discrepancy" : " discrepancies") : ""}`;
   const explaining = ask || compare;
+  const status = state === "unknown" && mine ? personalStatus[mine] : labels[state];
   const mobileCount = !warn && explaining ? `${published} ${ask ? "said yes" : "reported it"}` : count;
   const action =
-    "min-h-8 rounded-lg px-2.5 text-xs font-semibold disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring";
+    "min-h-9 rounded-lg px-2.5 text-xs font-semibold sm:min-h-8 disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-ring";
   const vote = (answer: Answer | "undo") => save.mutate(answer);
   return (
     <div
       aria-live="polite"
       className={cn(
-        "flex flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border px-3 py-1.5",
+        "flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border px-3 py-1.5",
         outdated
           ? "border-destructive/40 bg-destructive/5"
           : warn
@@ -128,7 +137,7 @@ export default function ShiftVerification({ date, shift, userId, rows }: Props) 
               : "border-border bg-muted/35",
       )}
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 sm:min-w-[240px]">
+      <div className="flex min-w-0 flex-1 basis-[220px] items-center gap-2 sm:basis-[240px]">
         <Icon
           aria-hidden
           className={cn(
@@ -142,15 +151,15 @@ export default function ShiftVerification({ date, shift, userId, rows }: Props) 
                   : "text-muted-foreground",
           )}
         />
-        <div className="text-xs leading-4">
+        <div className="min-w-0 text-sm leading-5 sm:text-xs">
           <p className="font-semibold sm:text-[13px]">
             {compare
               ? "Any discrepancies with the published roster?"
               : ask
-                ? "Shift Roster published on WhatsApp?"
-                : labels[state]}
+                ? labels.unknown
+                : status}
           </p>
-          <p className="text-[11px] text-muted-foreground sm:text-xs">
+          <p className="text-xs text-muted-foreground empty:hidden">
             {published > 0 && (
               <span className="font-medium">
                 <span className="sm:hidden">{mobileCount}</span>
@@ -168,7 +177,7 @@ export default function ShiftVerification({ date, shift, userId, rows }: Props) 
                 </>
               )
             ) : (
-              !published && "No publication reports yet"
+              state !== "unknown" && !published && "No publication reports yet"
             )}
           </p>
           {save.isError && (
@@ -179,7 +188,7 @@ export default function ShiftVerification({ date, shift, userId, rows }: Props) 
         </div>
       </div>
       {eligible && (
-        <fieldset disabled={save.isPending} className="flex shrink-0 items-center gap-1 disabled:opacity-60">
+        <fieldset disabled={save.isPending} className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 disabled:opacity-60">
           {ask || compare ? (
             <>
               <button
