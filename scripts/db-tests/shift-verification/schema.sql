@@ -1,0 +1,11 @@
+create role authenticated;
+create role anon;
+create schema auth;
+create table auth.users(id uuid primary key);
+create function auth.uid() returns uuid language sql as $$ select current_setting('test.uid')::uuid $$;
+create table profiles(id uuid,employee_id text,current_shift text,is_hidden boolean);
+create table employee_schedules(employee_code text,duty_date date,duty_code text);
+create table roster_month_publications(month date,phase text);
+create table rosters(id uuid default gen_random_uuid(),date text,shift text,team text,unit text,employee_name text,position text,cell_range text,row_index int);
+create table cron_job_queue(job_name text,edge_function_name text,payload jsonb,triggered_by text,queued_at timestamptz default now(),status text default 'pending');
+create table user_roles(user_id uuid,approved boolean);

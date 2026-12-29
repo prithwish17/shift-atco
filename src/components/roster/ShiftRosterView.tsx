@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import ShiftVerification from "./ShiftVerification";
 import RosterGrid from "@/components/roster/RosterGrid";
 import RosterComingSoon, { ROSTER_COMING_SOON_MESSAGE } from "@/components/roster/RosterComingSoon";
 import RosterProvisionalNotice from "@/components/roster/RosterProvisionalNotice";
@@ -78,6 +79,7 @@ interface Props {
   hideHeaderTitle?: boolean;
   /** Employee portal: hide months not yet published by a supervisor or admin. */
   hideUnpublished?: boolean;
+  employeeVerification?: boolean;
 }
 
 /**
@@ -238,9 +240,9 @@ function ShiftPanel({
   );
 }
 
-export default function ShiftRosterView({ actions, description, hideHeaderTitle, hideUnpublished }: Props) {
+export default function ShiftRosterView({ actions, description, hideHeaderTitle, hideUnpublished, employeeVerification }: Props) {
   const today = useMemo(() => new Date(), []);
-  const [selectedDate, setSelectedDate] = useState(() => format(today, "yyyy-MM-dd"));
+  const [selectedDate, setSelectedDate] = useState(() => format(employeeVerification && today.getHours() < 7 ? addDays(today, -1) : today, "yyyy-MM-dd"));
   const [anchorDate, setAnchorDate] = useState(() => today);
   const [search, setSearch] = useState("");
   // Opens on the shift that is actually running, so the first thing shown is
@@ -686,6 +688,11 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
               );
             })}
           </div>
+
+          {employeeVerification && !displayOpen && user && dateVisible && !visibilityLoading && !isError && dayForSelectedDate && (
+            <ShiftVerification key={user.id + selectedDate + selectedShift} date={selectedDate}
+              shift={selectedShift} userId={user.id} rows={dayForSelectedDate.rows} />
+          )}
 
           {/* Search and view — the least used, so last and quietest */}
           <div className="flex items-center gap-2">

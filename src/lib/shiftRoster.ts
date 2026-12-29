@@ -91,7 +91,7 @@ function normalizeUpper(value?: string | null) {
   return String(value || "").trim().toUpperCase();
 }
 
-function toShiftCode(value?: string | null): ShiftCode | null {
+export function toShiftCode(value?: string | null): ShiftCode | null {
   return SHIFT_NAME_TO_CODE[normalizeUpper(value)] ?? null;
 }
 

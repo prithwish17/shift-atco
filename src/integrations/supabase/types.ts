@@ -2807,6 +2807,10 @@ export type Database = {
       }
     }
     Functions: {
+      shift_verification: {
+        Args: { p_date: string; p_shift: string; p_seen: Json; p_answer?: string }
+        Returns: Json
+      }
       admin_dashboard_accounts: { Args: never; Returns: Json }
       activate_leave_sheet_source: {
         Args: {
