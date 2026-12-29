@@ -1,6 +1,6 @@
 import { supabase } from '../_shared/supabase.ts'
 import { logApiCall } from '../_shared/logger.ts'
-import { notifyUsers } from '../_shared/notify.ts'
+import { dueDays, missedDays, tryNotify } from '../_shared/catchUp.ts'
 
 const JOB_NAME = 'check-compoff-expiry'
 const ENDPOINT = '/functions/v1/check-compoff-expiry'
@@ -23,17 +23,19 @@ Deno.serve(async (_req) => {
   let status: 'success' | 'error' = 'success'
   let message = ''
   let total = 0
+  let failed = 0
 
   try {
     const today = new Date()
 
-    for (const daysAhead of ALERT_DAYS) {
+    const missed = await missedDays(JOB_NAME)
+    for (const { threshold, daysLeft: daysAhead } of dueDays(ALERT_DAYS, missed)) {
       const targetDate = addDays(today, daysAhead)
 
       // comp_off_ledger.employee_id is UUID (auth.users.id)
       const { data: entries, error } = await supabase
         .from('comp_off_ledger')
-        .select('employee_id, duty_date, expiry_date')
+        .select('id, employee_id, duty_date, expiry_date')
         .eq('status', 'available')
         .eq('expiry_date', targetDate)
 
@@ -43,7 +45,8 @@ Deno.serve(async (_req) => {
       for (const entry of entries as any[]) {
         if (!entry.employee_id) continue
 
-        await notifyUsers({
+        const sent = await tryNotify({
+          dedupeKey: `compoff_expiry:${entry.id}:${entry.expiry_date}:${threshold}`,
           user_ids: [entry.employee_id],
           title: 'Comp-Off Expiry Alert',
           body: `Your comp-off${entry.duty_date ? ' earned on ' + formatDate(entry.duty_date) : ''} expires in ${daysAhead} days (${formatDate(targetDate)}).`,
@@ -54,18 +57,13 @@ Deno.serve(async (_req) => {
             expiry_date: entry.expiry_date,
             days_ahead: daysAhead,
           },
-          emailTemplate: 'compoff_expiry',
-          emailData: {
-            duty_date: entry.duty_date ? formatDate(entry.duty_date) : undefined,
-            expiry_date: formatDate(targetDate),
-            days_ahead: daysAhead,
-          },
         })
-        total++
+        sent ? total++ : failed++
       }
     }
 
     message = `Sent ${total} comp-off expiry alert(s)`
+    if (failed) throw new Error(`${message}; ${failed} failed and will be retried on the next run`)
   } catch (err) {
     status = 'error'
     message = (err as Error).message

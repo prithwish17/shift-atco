@@ -119,11 +119,7 @@ export function usePushNotifications(): UsePushNotificationsReturn {
     if (getNotificationPermissionState() !== "granted" || !isPushSupported()) return;
 
     try {
-      const registration = await navigator.serviceWorker.ready;
-      const existing = await registration.pushManager.getSubscription();
-      if (!existing) {
-        await subscribeToPush();
-      }
+      await subscribeToPush();
     } catch {
       // Silently ignore — no user-facing impact
     }

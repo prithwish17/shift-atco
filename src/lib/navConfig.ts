@@ -22,7 +22,7 @@ import {
   Inbox,
   LayoutDashboard,
   ListChecks,
-  Mail,
+  Bell,
   Megaphone,
   MonitorPlay,
   Palmtree,
@@ -241,7 +241,7 @@ const supervisorNav: NavGroup[] = [
     id: "system",
     label: "System",
     icon: Wrench,
-    items: [{ title: "Email Logs", url: "/supervisor/email-logs", icon: Mail }],
+    items: [{ title: "Push Delivery", url: "/supervisor/push-delivery", icon: Bell }],
   },
 ];
 
@@ -288,7 +288,7 @@ const adminNav: NavGroup[] = [
       { title: "Feedback", url: "/admin/feedback", icon: Inbox, keywords: ["grievance", "suggestion", "error", "report"] },
       { title: "Announcements", url: "/announcements", icon: Megaphone, keywords: ["notice", "broadcast", "message", "storage"] },
       { title: "Employee Page Notices", url: "/admin/employee-page-notices", icon: AlertTriangle },
-      { title: "Email Logs", url: "/admin/email-logs", icon: Mail },
+      { title: "Push Delivery", url: "/admin/push-delivery", icon: Bell },
       { title: "Cron Jobs", url: "/admin/cron-jobs", icon: Timer },
       { title: "Cache Monitoring", url: "/admin/cache", icon: Database },
     ],

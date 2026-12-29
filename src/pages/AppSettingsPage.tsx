@@ -1,3 +1,4 @@
+import { PushHistory } from "@/components/PushHistory";
 import { useEffect } from "react";
 import { Link, useLocation, useSearchParams } from "react-router-dom";
 import {
@@ -43,8 +44,7 @@ const appHighlights = [
 const notificationHighlights = [
   "In-app notifications appear inside the bell menu while you are using the webapp.",
   "Push notifications are intended for immediate alerts such as leave outcomes, duty updates, OPE reminders, and critical expiry alerts.",
-  "Email delivery is queued in the background for users who prefer email updates or may miss real-time alerts.",
-  "Notification settings let you choose event-by-event whether you want email, push, or in-app delivery.",
+  "Notification settings let you choose event-by-event whether you want push or in-app delivery.",
 ];
 
 const appMeta = {
@@ -54,7 +54,7 @@ const appMeta = {
 
 const sectionLinks = [
   ["password", "Reset Password", "Security and account recovery"],
-  ["notifications", "Notification Settings", "Browser, push, email, and in-app alerts"],
+  ["notifications", "Notification Settings", "Push and in-app alerts"],
   ["about", "About the App", "Platform overview and operational scope"],
   ["contact", "Feedback and Problem Contact", "Support channels and issue reporting"],
   ["faq", "FAQ", "Common questions and quick answers"],
@@ -76,9 +76,9 @@ const faqs = [
   },
   {
     value: "how-do-notifications-work",
-    question: "How do notifications and emails work?",
+    question: "How do notifications work?",
     answer:
-      "The app can notify you in three ways: inside the app, through browser push notifications, and through email. These are used for events such as leave approvals or rejections, duty-related reminders, roster changes, comp-off expiry, and license or rating alerts. Email delivery runs through a queued system so important updates can still reach you even when you are away from the app.",
+      "Choose push and in-app alerts for each event in Settings. Allow notifications on each device, then send a test to check the connection.",
   },
   {
     value: "why-personal-project",
@@ -186,7 +186,7 @@ function OverviewMetric({ label, value, tone = "default" }: { label: string; val
 }
 
 function NotificationPermissionCard() {
-  const { notificationPermission, enableNotifications, isWorking } = usePWAOnboarding();
+  const { notificationPermission, enableNotifications, isWorking, deviceId, isInstalled } = usePWAOnboarding();
 
   const isGranted = notificationPermission === "granted";
   const isDenied = notificationPermission === "denied";
@@ -197,23 +197,24 @@ function NotificationPermissionCard() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <BellRing className="h-5 w-5" />
-          Browser Notification Permission
+          Device notifications
         </CardTitle>
         <CardDescription>
-          Allow this device to receive push notifications directly from ATCORA.
+          {isInstalled ? "Atcora is installed on this device." : "On iPhone or iPad, add Atcora to the Home Screen and launch it there."}
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
-        {isGranted ? (
+        {isGranted && deviceId ? (
           <Alert className="border-emerald-500 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
             <CheckCircle2 className="h-4 w-4" />
-            <AlertTitle>Permission granted</AlertTitle>
+            <AlertTitle>Device connected</AlertTitle>
             <AlertDescription>
-              This device can receive browser notifications for approvals, reminders, and updates.
+              Permission granted, service worker ready and device registered.
             </AlertDescription>
           </Alert>
         ) : null}
 
+        {isGranted && !deviceId && <p role="status" className="text-sm">Permission granted. Waiting for device registration. If this persists, reconnect below.</p>}
         {isDenied ? (
           <Alert variant="destructive">
             <ShieldAlert className="h-4 w-4" />
@@ -244,6 +245,7 @@ function NotificationPermissionCard() {
             </span>
           </div>
         ) : null}
+        {isGranted && deviceId && <PushHistory deviceId={deviceId} key={deviceId} />}
       </CardContent>
     </Card>
   );
@@ -251,7 +253,7 @@ function NotificationPermissionCard() {
 
 export default function AppSettingsPage() {
   const { userRole } = useAuth();
-  const { notificationPermission } = usePWAOnboarding();
+  const { notificationPermission, deviceId } = usePWAOnboarding();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const portalRole = searchParams.get("portal");
@@ -275,7 +277,7 @@ export default function AppSettingsPage() {
   const notificationStatusLabel = notificationPermission === "unsupported"
     ? "Unsupported on this device"
     : notificationPermission === "granted"
-      ? "Enabled"
+      ? deviceId ? "Connected" : "Check connection"
       : notificationPermission === "denied"
         ? "Blocked"
         : "Needs setup";
@@ -314,7 +316,7 @@ export default function AppSettingsPage() {
 
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1">
               <OverviewMetric label="Portal" value={`${role[0].toUpperCase()}${role.slice(1)} workspace`} />
-              <OverviewMetric label="Notifications" value={notificationStatusLabel} tone={notificationPermission === "granted" ? "success" : notificationPermission === "denied" ? "warning" : "default"} />
+              <OverviewMetric label="Notifications" value={notificationStatusLabel} tone={notificationPermission === "granted" && deviceId ? "success" : notificationPermission === "denied" ? "warning" : "default"} />
               <OverviewMetric label="Release" value={appMeta.version} />
               <OverviewMetric label="Last updated" value={appMeta.lastUpdated} />
             </div>
@@ -380,7 +382,7 @@ export default function AppSettingsPage() {
               id="notifications"
               eyebrow="Delivery Controls"
               title="Notification Permissions and Preferences"
-              description="Manage how updates reach you across browser push, in-app alerts, and email so important workflow events are never missed."
+              description="Connect this device and choose which updates appear in your inbox and on your lock screen."
             >
               <div className="space-y-4">
               <NotificationPermissionCard />
@@ -425,7 +427,7 @@ export default function AppSettingsPage() {
                 <CardHeader>
                   <CardTitle className="flex items-center gap-2">
                     <BellRing className="h-5 w-5 text-sky-600" />
-                    Notification and Email System
+                    Notifications
                   </CardTitle>
                 </CardHeader>
                 <CardContent className="grid gap-3 md:grid-cols-2">
@@ -563,7 +565,7 @@ export default function AppSettingsPage() {
                     attendance visibility, roster context, and alerting features.
                   </p>
                   <p>
-                    Notification-related data may include your notification preferences, push subscription details, and queued email delivery
+                    Notification-related data may include your notification preferences, push subscription details, and push delivery
                     records so the system can send the right alerts to the right users.
                   </p>
                   <p>

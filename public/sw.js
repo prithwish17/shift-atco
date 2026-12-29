@@ -96,41 +96,108 @@ self.addEventListener('fetch', (event) => {
   event.respondWith(caches.match(request).then((cached) => cached || refresh));
 });
 
-// ──── Push Notifications ────
-self.addEventListener('push', (event) => {
-  let data = {};
-  try {
-    data = event.data ? event.data.json() : {};
-  } catch {
-    data = { title: 'Atcora Notification', body: event.data?.text() || '' };
+// The opaque receipt belongs to just this delivery. No login session is needed.
+async function recordReceipt(token, opened) {
+  if (!token) return;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const response = await fetch('/api/supabase/rest/v1/rpc/record_push_receipt', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, opened }),
+        signal: AbortSignal.timeout(5000),
+      });
+      if (response.ok || response.status < 500) return;
+    } catch {
+      // Reporting must never prevent display or opening the app.
+    }
   }
+}
 
-  const title = data.title || 'Atcora Notification';
-  const options = {
-    body: data.body || '',
-    icon: '/web-app-manifest-192x192.png',
-    badge: '/favicon-96x96.png',
-    data: { url: data.url || '/' },
-    tag: data.tag || undefined,
-  };
+function notificationUrl(path) {
+  try {
+    const url = new URL(path || '/', self.location.origin);
+    if (url.origin === self.location.origin) return url.href;
+  } catch { /* Use the home page. */ }
+  return self.location.origin + '/';
+}
 
-  event.waitUntil(self.registration.showNotification(title, options));
+self.addEventListener('push', (event) => {
+  let data;
+  try {
+    data = event.data?.json() || {};
+  } catch {
+    data = { body: event.data?.text() || '' };
+  }
+  event.waitUntil((async () => {
+    await self.registration.showNotification(data.title || 'Atcora Notification', {
+      body: data.body || '',
+      icon: '/web-app-manifest-192x192.png',
+      badge: '/favicon-96x96.png',
+      data: { url: notificationUrl(data.url), receipt: data.receipt },
+      tag: data.tag || undefined,
+    });
+    await recordReceipt(data.receipt, false);
+  })());
+});
+
+// The browser replaced or dropped this device's subscription. Everything sent to
+// the old address is lost, so register the new one now rather than at next open.
+self.addEventListener('pushsubscriptionchange', (event) => {
+  event.waitUntil((async () => {
+    const old = event.oldSubscription;
+    let fresh = event.newSubscription;
+    if (!fresh) {
+      let key = old?.options?.applicationServerKey;
+      try {
+        const response = await fetch('/api/functions/send-notification', { signal: AbortSignal.timeout(8000) });
+        if (response.ok) key = (await response.json()).publicKey || key;
+      } catch { /* Use the key this device already had. */ }
+      if (key) {
+        fresh = await self.registration.pushManager
+          .subscribe({ userVisibleOnly: true, applicationServerKey: key }).catch(() => null);
+      }
+    }
+    const before = old?.toJSON();
+    const after = fresh?.toJSON();
+    if (before?.keys?.auth && after?.keys?.auth) {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const response = await fetch('/api/supabase/rest/v1/rpc/rotate_push_subscription', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              old_endpoint: before.endpoint,
+              old_auth: before.keys.auth,
+              new_endpoint: after.endpoint,
+              new_p256dh: after.keys.p256dh,
+              new_auth: after.keys.auth,
+            }),
+            signal: AbortSignal.timeout(8000),
+          });
+          if (response.ok || response.status < 500) break;
+        } catch { /* Retried here, then again when the app is next opened. */ }
+      }
+    }
+    // Some browsers do not say what the old subscription was. An open app can
+    // register the new one with its login; a closed one does so when opened.
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    windows.forEach((client) => client.postMessage({ type: 'PUSH_RECONNECT' }));
+  })());
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = event.notification.data?.url || '/';
-  event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then((clients) => {
-        for (const client of clients) {
-          if (client.url.includes(self.location.origin) && 'focus' in client) {
-            client.navigate(url);
-            return client.focus();
-          }
-        }
-        return self.clients.openWindow(url);
-      })
-  );
+  const { url, receipt } = event.notification.data || {};
+  const destination = notificationUrl(url);
+  const openApp = async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const client = windows.find(c => new URL(c.url).origin === self.location.origin);
+    if (client) {
+      const navigated = await client.navigate(destination).catch(() => null);
+      if (navigated) return navigated.focus();
+    }
+    return self.clients.openWindow(destination);
+  };
+  event.waitUntil(Promise.all([openApp(), recordReceipt(receipt, true)]));
 });

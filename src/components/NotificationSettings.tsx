@@ -7,18 +7,18 @@ import {
 } from "@/hooks/useNotificationPreferences";
 import { Switch } from "@/components/ui/switch";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Bell, Mail, Smartphone } from "lucide-react";
+import { Bell, Smartphone } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
 
 export function NotificationSettings() {
-  const { data: preferences, isLoading } = useNotificationPreferences();
+  const { data: preferences, isLoading, isError } = useNotificationPreferences();
   const updatePref = useUpdateNotificationPreference();
   const { toast } = useToast();
   const [updating, setUpdating] = useState<string | null>(null);
 
   const handleToggle = async (
     pref: NotificationPreference,
-    channel: "email" | "push" | "in_app",
+    channel: "push" | "in_app",
     value: boolean
   ) => {
     const key = `${pref.event_type}-${channel}`;
@@ -38,6 +38,8 @@ export function NotificationSettings() {
       setUpdating(null);
     }
   };
+
+  if (isError) return <p role="alert">Unable to load notification preferences.</p>;
 
   if (isLoading) {
     return (
@@ -73,12 +75,8 @@ export function NotificationSettings() {
       <CardContent>
         <div className="space-y-1">
           {/* Header Row */}
-          <div className="grid grid-cols-[1fr_64px_64px_64px] gap-2 pb-2 border-b text-xs font-medium text-muted-foreground">
+          <div className="grid grid-cols-[1fr_64px_64px] gap-2 pb-2 border-b text-xs font-medium text-muted-foreground">
             <div>Event</div>
-            <div className="text-center">
-              <Mail className="h-3.5 w-3.5 mx-auto" />
-              <span>Email</span>
-            </div>
             <div className="text-center">
               <Smartphone className="h-3.5 w-3.5 mx-auto" />
               <span>Push</span>
@@ -93,16 +91,17 @@ export function NotificationSettings() {
           {(preferences || []).map((pref) => (
             <div
               key={pref.event_type}
-              className="grid grid-cols-[1fr_64px_64px_64px] gap-2 items-center py-2.5 border-b last:border-0"
+              className="grid grid-cols-[1fr_64px_64px] gap-2 items-center py-2.5 border-b last:border-0"
             >
               <span className="text-sm font-medium">
                 {getEventTypeLabel(pref.event_type)}
               </span>
-              {(["email", "push", "in_app"] as const).map((channel) => (
+              {(["push", "in_app"] as const).map((channel) => (
                 <div key={channel} className="flex justify-center">
                   <Switch
+                    aria-label={getEventTypeLabel(pref.event_type) + (channel === "push" ? " push" : " in-app")}
                     checked={pref[channel]}
-                    disabled={updating === `${pref.event_type}-${channel}`}
+                    disabled={!!updating}
                     onCheckedChange={(val) => handleToggle(pref, channel, val)}
                   />
                 </div>

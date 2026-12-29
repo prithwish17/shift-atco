@@ -33,6 +33,19 @@ export function getNotificationPermissionState(): NotificationPermission | 'unsu
   return Notification.permission;
 }
 
+/**
+ * The key the server signs with. The one built into this bundle goes stale if
+ * the server's is ever replaced, and pushes to a mismatched device are refused.
+ */
+async function serverKey(): Promise<string | null> {
+  try {
+    const response = await fetch('/api/functions/send-notification', { signal: AbortSignal.timeout(5000) });
+    const { publicKey } = response.ok ? await response.json() : { publicKey: null };
+    if (typeof publicKey === 'string' && publicKey) return publicKey;
+  } catch { /* Offline or unavailable. */ }
+  return null;
+}
+
 async function saveSubscriptionToBackend(subscription: PushSubscription, userId: string, accessToken: string) {
   const keys = subscription.toJSON().keys;
 
@@ -49,40 +62,18 @@ async function saveSubscriptionToBackend(subscription: PushSubscription, userId:
     },
   };
 
-  try {
-    const response = await fetch(SAVE_SUBSCRIPTION_ENDPOINT, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify(payload),
-    });
-
-    if (!response.ok) {
-      const message = await response.text();
-      throw new Error(message || 'Failed to save push subscription');
-    }
-  } catch (error) {
-    if (!import.meta.env.DEV) {
-      throw error;
-    }
-
-    await supabase
-      .from('push_subscriptions' as any)
-      .upsert(
-        {
-          user_id: userId,
-          endpoint: subscription.endpoint,
-          p256dh: keys.p256dh,
-          auth_key: keys.auth,
-        } as any,
-        { onConflict: 'user_id,endpoint' }
-      );
-  }
+  const response = await fetch(SAVE_SUBSCRIPTION_ENDPOINT, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + accessToken },
+    body: JSON.stringify(payload),
+  });
+  if (!response.ok) throw new Error("Could not register this device. Please reconnect.");
+  const { id } = await response.json();
+  if (!id) throw new Error("Device registration was not confirmed.");
+  return id as string;
 }
 
-export async function subscribeToPush(): Promise<PushSubscription | null> {
+export async function subscribeToPush(): Promise<string | null> {
   if (!isPushSupported()) {
     if (!VAPID_PUBLIC_KEY) throw new Error('Push notification configuration (VAPID key) is missing. Contact admin.');
     if (!('serviceWorker' in navigator)) throw new Error('Service workers are not supported on this browser.');
@@ -102,19 +93,32 @@ export async function subscribeToPush(): Promise<PushSubscription | null> {
       throw new Error('You must be signed in to enable notifications on this device.');
     }
 
-    const registration = await navigator.serviceWorker.ready;
+    if (import.meta.env.DEV) throw new Error("Use the deployed app to test push notifications.");
+    const registration = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<never>((_, reject) => setTimeout(() => reject(new Error("Service worker is not ready. Reload the app.")), 10000)),
+    ]);
 
     // Check if already subscribed
     let subscription = await registration.pushManager.getSubscription();
+    const currentKey = await serverKey();
+    const applicationServerKey = urlBase64ToUint8Array(currentKey ?? VAPID_PUBLIC_KEY!);
+    const key = subscription?.options.applicationServerKey;
+    // Only the server's own answer may retire a working subscription. The bundled
+    // key can be the stale one.
+    if (subscription && ((currentKey && key && new Uint8Array(key).join() !== applicationServerKey.join()) ||
+      (subscription.expirationTime != null && subscription.expirationTime <= Date.now()))) {
+      await unsubscribeFromPush();
+      subscription = null;
+    }
     if (!subscription) {
       subscription = await registration.pushManager.subscribe({
         userVisibleOnly: true,
-        applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY!),
+        applicationServerKey,
       });
     }
 
-    await saveSubscriptionToBackend(subscription, session.user.id, session.access_token);
-    return subscription;
+    return await saveSubscriptionToBackend(subscription, session.user.id, session.access_token);
   } catch (err) {
     if (import.meta.env.DEV) console.warn('[Push] Subscription failed:', err);
     throw err instanceof Error ? err : new Error('Push subscription failed');

@@ -5,7 +5,6 @@ import { leaveRequestRepository } from '@/data-access';
 import { leaveBalanceService } from './leave-balance.service';
 import { compOffService } from './comp-off.service';
 import { scheduleSyncService } from './schedule-sync.service';
-import { notificationService } from './notification.service';
 import { logSupervisorEdit } from '@/lib/supervisorAuditLog';
 import { hasOverlappingRequests } from '@/domain/leave';
 
@@ -70,9 +69,6 @@ export class LeaveRequestService {
     // Restore balance
     await leaveBalanceService.restoreBalance(request);
 
-    // Send notification
-    await notificationService.sendLeaveStatusNotification(request, 'Cancelled');
-
     // Audit log
     logSupervisorEdit({
       action: 'update',
@@ -112,11 +108,6 @@ export class LeaveRequestService {
       await compOffService.syncCHCompOffCredits(request);
       await scheduleSyncService.applyLeaveToSchedule(request);
       await leaveBalanceService.deductBalance(request);
-    }
-
-    // Send notification
-    if (request.status === 'Approved' || request.status === 'Rejected') {
-      await notificationService.sendLeaveStatusNotification(request, request.status);
     }
 
     // Audit log

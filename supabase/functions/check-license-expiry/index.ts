@@ -1,6 +1,6 @@
 import { supabase } from '../_shared/supabase.ts'
 import { logApiCall } from '../_shared/logger.ts'
-import { notifyUsers } from '../_shared/notify.ts'
+import { dueDays, dueThreshold, missedDays, tryNotify } from '../_shared/catchUp.ts'
 
 const JOB_NAME = 'check-license-expiry'
 const ENDPOINT = '/functions/v1/check-license-expiry'
@@ -84,11 +84,14 @@ Deno.serve(async (_req) => {
   let status: 'success' | 'error' = 'success'
   let message = ''
   let total = 0
+  let failed = 0
 
   try {
     const today = new Date()
     const todayIso = today.toISOString().split('T')[0]
     const alerts: AlertEntry[] = []
+    const missed = await missedDays(JOB_NAME)
+    const isDue = (days: number) => dueThreshold(days, ALERT_DAYS, missed) !== null
 
     // ── 1. Ratings, Training, ELPA, Medical from employee_training_records ──
     const { data: trainingRows, error: trErr } = await supabase
@@ -99,10 +102,12 @@ Deno.serve(async (_req) => {
 
     // Build emp_id → user_id map
     const empIds = (trainingRows || []).map((r: any) => r.emp_id).filter(Boolean)
-    const { data: profiles } = await supabase
+    const { data: profiles, error: profErr } = await supabase
       .from('profiles')
       .select('id, employee_id')
       .in('employee_id', empIds)
+
+    if (profErr) throw profErr
 
     const empToUser = new Map<string, string>()
     for (const p of (profiles || []) as any[]) {
@@ -122,7 +127,7 @@ Deno.serve(async (_req) => {
         const expiry = getRatingExpiry(entry)
         if (!expiry) continue
         const days = diffDays(expiry, today)
-        if (days < 0 || !ALERT_DAYS.includes(days)) continue
+        if (!isDue(days)) continue
 
         const label = RATING_LABELS[key] || key.toUpperCase()
         alerts.push({
@@ -140,7 +145,7 @@ Deno.serve(async (_req) => {
         const expiry = typeof val === 'string' ? val : (val as any)?.valid_upto || (val as any)?.expiry_date
         if (!expiry || typeof expiry !== 'string') continue
         const days = diffDays(expiry, today)
-        if (days < 0 || !ALERT_DAYS.includes(days)) continue
+        if (!isDue(days)) continue
 
         alerts.push({
           userId,
@@ -157,7 +162,7 @@ Deno.serve(async (_req) => {
         const expiry = typeof val === 'string' ? val : (val as any)?.valid_upto || (val as any)?.expiry_date
         if (!expiry || typeof expiry !== 'string') continue
         const days = diffDays(expiry, today)
-        if (days < 0 || !ALERT_DAYS.includes(days)) continue
+        if (!isDue(days)) continue
 
         alerts.push({
           userId,
@@ -175,7 +180,7 @@ Deno.serve(async (_req) => {
           ? elpaExpiry.split('T')[0]
           : new Date(elpaExpiry).toISOString().split('T')[0]
         const days = diffDays(isoDate, today)
-        if (days >= 0 && ALERT_DAYS.includes(days)) {
+        if (isDue(days)) {
           alerts.push({
             userId,
             title: 'ELPA Expiry Alert',
@@ -192,7 +197,7 @@ Deno.serve(async (_req) => {
           ? row.med_endorsed_upto.split('T')[0]
           : new Date(row.med_endorsed_upto).toISOString().split('T')[0]
         const days = diffDays(isoDate, today)
-        if (days >= 0 && ALERT_DAYS.includes(days)) {
+        if (isDue(days)) {
           alerts.push({
             userId,
             title: 'Medical Certificate Expiry',
@@ -205,14 +210,15 @@ Deno.serve(async (_req) => {
     }
 
     // ── 2. employee_licenses table ──
-    for (const daysAhead of ALERT_DAYS) {
+    for (const { daysLeft: daysAhead } of dueDays(ALERT_DAYS, missed)) {
       const targetDate = addDaysIso(today, daysAhead)
-      const { data: licenses } = await supabase
+      const { data: licenses, error: licErr } = await supabase
         .from('employee_licenses')
         .select('user_id, license_type, expiry_date')
         .eq('status', 'valid')
         .eq('expiry_date', targetDate)
 
+      if (licErr) throw licErr
       for (const lic of (licenses || []) as any[]) {
         if (!lic.user_id) continue
         alerts.push({
@@ -226,14 +232,15 @@ Deno.serve(async (_req) => {
     }
 
     // ── 3. unit_endorsements table ──
-    for (const daysAhead of ALERT_DAYS) {
+    for (const { daysLeft: daysAhead } of dueDays(ALERT_DAYS, missed)) {
       const targetDate = addDaysIso(today, daysAhead)
-      const { data: endorsements } = await supabase
+      const { data: endorsements, error: ueErr } = await supabase
         .from('unit_endorsements')
         .select('employee_id, position, airport, expiry_date')
         .eq('status', 'valid')
         .eq('expiry_date', targetDate)
 
+      if (ueErr) throw ueErr
       for (const ue of (endorsements || []) as any[]) {
         if (!ue.employee_id) continue
         alerts.push({
@@ -241,7 +248,7 @@ Deno.serve(async (_req) => {
           title: 'Unit Endorsement Expiry',
           body: `Your ${ue.position || ''} endorsement${ue.airport ? ' at ' + ue.airport : ''} expires on ${formatDate(targetDate)} (${daysAhead}d left).`,
           category: 'license_expiry',
-          metadata: { type: 'endorsement', position: ue.position, expiry_date: targetDate, days_until: daysAhead },
+          metadata: { type: 'endorsement', position: ue.position, airport: ue.airport, expiry_date: targetDate, days_until: daysAhead },
         })
       }
     }
@@ -256,14 +263,15 @@ Deno.serve(async (_req) => {
       }
     }
 
-    for (const daysAhead of ALERT_DAYS) {
+    for (const { daysLeft: daysAhead } of dueDays(ALERT_DAYS, missed)) {
       const targetDate = addDaysIso(today, daysAhead)
-      const { data: medCerts } = await supabase
+      const { data: medCerts, error: mcErr } = await supabase
         .from('medical_certificates')
         .select('employee_id, medical_class, expiry_date')
         .eq('status', 'valid')
         .eq('expiry_date', targetDate)
 
+      if (mcErr) throw mcErr
       for (const mc of (medCerts || []) as any[]) {
         if (!mc.employee_id || ca35Set.has(mc.employee_id)) continue
         alerts.push({
@@ -279,24 +287,22 @@ Deno.serve(async (_req) => {
     // ── Send all alerts ──
     for (const alert of alerts) {
       const itemType = alert.title.replace(' Expiry', '').replace(' Alert', '')
-      await notifyUsers({
+      const m = alert.metadata
+      const item = [m.type, m.key, m.license_type, m.position, m.airport, m.medical_class].filter(Boolean).join(':')
+      const sent = await tryNotify({
+        dedupeKey: `license_expiry:${item}:${m.expiry_date}:${dueThreshold(m.days_until, ALERT_DAYS, missed)}`,
         user_ids: [alert.userId],
         title: alert.title,
         body: alert.body,
         url: '/employee/licenses',
         category: alert.category,
         metadata: { ...alert.metadata, item_type: itemType },
-        emailTemplate: 'license_expiry',
-        emailData: {
-          item_type: itemType,
-          expiry_date: alert.metadata.expiry_date ? formatDate(alert.metadata.expiry_date) : '',
-          days_until: alert.metadata.days_until || 0,
-        },
       })
-      total++
+      sent ? total++ : failed++
     }
 
     message = `Sent ${total} license/rating/medical expiry alert(s)`
+    if (failed) throw new Error(`${message}; ${failed} failed and will be retried on the next run`)
   } catch (err) {
     status = 'error'
     message = (err as Error).message

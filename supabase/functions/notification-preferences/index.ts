@@ -5,7 +5,7 @@
  * PUT:  Upsert preferences for a specific event_type
  *
  * Request body (PUT):
- *   { event_type: string, email: boolean, push: boolean, in_app: boolean }
+ *   { event_type: string, push: boolean, in_app: boolean }
  */
 
 import { supabase } from '../_shared/supabase.ts'
@@ -26,6 +26,8 @@ const EVENT_TYPES = [
   'compoff_expiry',
   'compoff_expired',
   'license_expired',
+  'ba_test_selected',
+  'feedback',
   'general',
 ]
 
@@ -58,20 +60,19 @@ Deno.serve(async (req) => {
       // Return all preferences, filling defaults for missing event types
       const { data: prefs, error } = await supabase
         .from('notification_preferences')
-        .select('event_type, email, push, in_app')
+        .select('event_type, push, in_app')
         .eq('user_id', user.id)
 
       if (error) throw error
 
-      const prefMap = new Map<string, { email: boolean; push: boolean; in_app: boolean }>()
+      const prefMap = new Map<string, { push: boolean; in_app: boolean }>()
       for (const p of (prefs || []) as any[]) {
-        prefMap.set(p.event_type, { email: p.email, push: p.push, in_app: p.in_app })
+        prefMap.set(p.event_type, { push: p.push, in_app: p.in_app })
       }
 
       // Fill defaults
       const result = EVENT_TYPES.map(et => ({
         event_type: et,
-        email: prefMap.get(et)?.email ?? true,
         push: prefMap.get(et)?.push ?? true,
         in_app: prefMap.get(et)?.in_app ?? true,
       }))
@@ -83,7 +84,7 @@ Deno.serve(async (req) => {
 
     if (req.method === 'PUT') {
       const body = await req.json()
-      const { event_type, email, push, in_app } = body
+      const { event_type, push, in_app } = body
 
       if (!event_type || !EVENT_TYPES.includes(event_type)) {
         return new Response(JSON.stringify({ error: `Invalid event_type. Must be one of: ${EVENT_TYPES.join(', ')}` }), {
@@ -97,7 +98,7 @@ Deno.serve(async (req) => {
         .upsert({
           user_id: user.id,
           event_type,
-          email: email ?? true,
+          email: false,
           push: push ?? true,
           in_app: in_app ?? true,
           updated_at: new Date().toISOString(),

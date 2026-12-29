@@ -42,8 +42,7 @@ const appHighlights = [
 const notificationHighlights = [
   "In-app notifications appear inside the bell menu while you are using the webapp.",
   "Push notifications are intended for immediate alerts such as leave outcomes, duty updates, OPE reminders, and critical expiry alerts.",
-  "Email delivery is queued in the background for users who prefer email updates or may miss real-time alerts.",
-  "Notification settings let you choose event-by-event whether you want email, push, or in-app delivery.",
+  "Notification settings let you choose event-by-event whether you want push or in-app delivery.",
 ];
 
 const appMeta = {
@@ -66,9 +65,9 @@ const faqs = [
   },
   {
     value: "how-do-notifications-work",
-    question: "How do notifications and emails work?",
+    question: "How do notifications work?",
     answer:
-      "The app can notify you in three ways: inside the app, through browser push notifications, and through email. These are used for events such as leave approvals or rejections, duty-related reminders, roster changes, comp-off expiry, and license or rating alerts. Email delivery runs through a queued system so important updates can still reach you even when you are away from the app.",
+      "Choose push and in-app alerts for each event in Settings. Allow notifications on each device, then send a test to check the connection.",
   },
   {
     value: "why-personal-project",
@@ -186,7 +185,7 @@ export function AppSettingsDialog({ open, onOpenChange }: AppSettingsDialogProps
                 <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-950">
                   <div className="flex items-center gap-2">
                     <BellRing className="h-5 w-5 text-sky-600" />
-                    <h4 className="text-lg font-semibold text-slate-950 dark:text-slate-50">Notification and Email System</h4>
+                    <h4 className="text-lg font-semibold text-slate-950 dark:text-slate-50">Notifications</h4>
                   </div>
                   <div className="mt-4 grid gap-3 md:grid-cols-2">
                     {notificationHighlights.map((item) => (
@@ -241,7 +240,7 @@ export function AppSettingsDialog({ open, onOpenChange }: AppSettingsDialogProps
                         attendance visibility, roster context, and alerting features.
                       </p>
                       <p>
-                        Notification-related data may include your notification preferences, push subscription details, and queued email delivery
+                        Notification-related data may include your notification preferences, push subscription details, and push delivery
                         records so the system can send the right alerts to the right users.
                       </p>
                       <p>

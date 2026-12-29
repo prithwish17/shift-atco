@@ -1,6 +1,6 @@
 import { supabase } from '../_shared/supabase.ts'
 import { logApiCall } from '../_shared/logger.ts'
-import { notifyUsers } from '../_shared/notify.ts'
+import { dueDays, missedDays, tryNotify } from '../_shared/catchUp.ts'
 
 const JOB_NAME = 'check-ope-reminders'
 const ENDPOINT = '/functions/v1/check-ope-reminders'
@@ -28,11 +28,13 @@ Deno.serve(async (_req) => {
   let status: 'success' | 'error' = 'success'
   let message = ''
   let total = 0
+  let failed = 0
 
   try {
     const today = new Date()
 
-    for (const daysAhead of ALERT_DAYS) {
+    const missed = await missedDays(JOB_NAME)
+    for (const { threshold, daysLeft: daysAhead } of dueDays(ALERT_DAYS, missed)) {
       const targetDate = addDays(today, daysAhead)
 
       // Fetch schedules with OPE codes on the target date
@@ -65,9 +67,10 @@ Deno.serve(async (_req) => {
         const userId = codeToUserId.get(sched.employee_code)
         if (!userId) continue
 
-        const label = daysAhead === 1 ? 'tomorrow' : `in ${daysAhead} days`
+        const label = daysAhead === 0 ? 'today' : daysAhead === 1 ? 'tomorrow' : `in ${daysAhead} days`
 
-        await notifyUsers({
+        const sent = await tryNotify({
+          dedupeKey: `ope:${targetDate}:${sched.duty_code}:${threshold}`,
           user_ids: [userId],
           title: 'OPE Duty Reminder',
           body: `You have ${sched.duty_code} extra duty on ${formatDate(targetDate)} (${label}).`,
@@ -78,18 +81,13 @@ Deno.serve(async (_req) => {
             duty_date: targetDate,
             days_ahead: daysAhead,
           },
-          emailTemplate: 'ope_reminder',
-          emailData: {
-            duty_code: sched.duty_code,
-            duty_date: formatDate(targetDate),
-            days_ahead: daysAhead,
-          },
         })
-        total++
+        sent ? total++ : failed++
       }
     }
 
     message = `Sent ${total} OPE reminder(s)`
+    if (failed) throw new Error(`${message}; ${failed} failed and will be retried on the next run`)
   } catch (err) {
     status = 'error'
     message = (err as Error).message

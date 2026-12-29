@@ -11,7 +11,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
-import { supabase } from "@/integrations/supabase/client";
 import { ArrowLeftRight, Calendar, CheckCircle, XCircle, Clock, ChevronDown, ChevronUp } from "lucide-react";
 import { format } from "date-fns";
 
@@ -82,60 +81,7 @@ export default function DutyExchangeApprovals({ portalRole = "supervisor" }: { p
         title: "Exchange approved",
         description: "Duty exchange has been approved at your level.",
       });
-
-      // Notify both parties
-      const dutyDate = exchange.duty_date
-        ? format(new Date(exchange.duty_date), "dd MMM yyyy")
-        : "";
-      const requesterName = exchange.requesting_user?.full_name || "Requester";
-      const partnerName = exchange.exchange_partner?.full_name || "Partner";
-      const reqDuty = exchange.requesting_schedule?.duty_code || exchange.requesting_shift?.duty_type || "Unknown";
-      const partDuty = exchange.partner_schedule?.duty_code || exchange.partner_shift?.duty_type || "Unknown";
-      const hasRealDutyChange = reqDuty.trim().toUpperCase() !== partDuty.trim().toUpperCase();
-
-      if (portalRole === "supervisor" && hasRealDutyChange) {
-        const notificationRequests = [
-          {
-            userId: exchange.requesting_user_id,
-            partnerDisplayName: partnerName,
-            oldDutyCode: reqDuty,
-            newDutyCode: partDuty,
-          },
-          {
-            userId: exchange.exchange_partner_id,
-            partnerDisplayName: requesterName,
-            oldDutyCode: partDuty,
-            newDutyCode: reqDuty,
-          },
-        ].filter((item) => Boolean(item.userId));
-
-        Promise.allSettled(
-          notificationRequests.map((item) =>
-            supabase.functions.invoke("send-notification", {
-              body: {
-                user_ids: [item.userId],
-                title: "Duty Exchange Approved",
-                body: `Your duty exchange with ${item.partnerDisplayName}${dutyDate ? " on " + dutyDate : ""} has been approved. Your duty changed from ${item.oldDutyCode} to ${item.newDutyCode}.`,
-                url: "/employee",
-                category: "duty_change",
-                metadata: {
-                  exchange_id: exchange.id,
-                  duty_date: exchange.duty_date,
-                  partner_name: item.partnerDisplayName,
-                  old_duty_code: item.oldDutyCode,
-                  new_duty_code: item.newDutyCode,
-                },
-                emailTemplate: "duty_change",
-                emailData: {
-                  duty_date: dutyDate,
-                  old_duty_code: item.oldDutyCode,
-                  new_duty_code: item.newDutyCode,
-                },
-              },
-            })
-          )
-        ).catch(() => {});
-      }
+      // The database notifies both parties when the exchange is approved.
     } catch (error: any) {
       const msg = error?.message || "Something went wrong";
       toast({
@@ -166,38 +112,7 @@ export default function DutyExchangeApprovals({ portalRole = "supervisor" }: { p
         description: "Duty exchange has been rejected at your level.",
       });
 
-      // Notify both parties of rejection
-      const dutyDate = selectedExchange.duty_date
-        ? format(new Date(selectedExchange.duty_date), "dd MMM yyyy")
-        : "";
-      const requesterName = selectedExchange.requesting_user?.full_name || "Requester";
-      const partnerName = selectedExchange.exchange_partner?.full_name || "Partner";
-      const reqDuty = selectedExchange.requesting_schedule?.duty_code || selectedExchange.requesting_shift?.duty_type || "Unknown";
-      const partDuty = selectedExchange.partner_schedule?.duty_code || selectedExchange.partner_shift?.duty_type || "Unknown";
-
-      supabase.functions.invoke("send-notification", {
-        body: {
-          user_ids: [selectedExchange.requesting_user_id, selectedExchange.exchange_partner_id].filter(Boolean),
-          title: "Duty Exchange Rejected",
-          body: `Duty exchange between ${requesterName} (${reqDuty}) and ${partnerName} (${partDuty})${dutyDate ? " on " + dutyDate : ""} has been rejected by ${portalRole === "wso" ? "WSO" : "Supervisor"}.${comments ? " Remarks: " + comments : ""}`,
-          url: "/employee",
-          category: "duty_exchange",
-          metadata: {
-            exchange_id: selectedExchange.id,
-            duty_date: selectedExchange.duty_date,
-            requester_name: requesterName,
-            partner_name: partnerName,
-            remarks: comments || undefined,
-          },
-          emailTemplate: "duty_exchange",
-          emailData: {
-            partner_name: partnerName,
-            duty_date: dutyDate,
-            status: "Rejected",
-          },
-        },
-      }).catch(() => {});
-
+      // The database notifies both parties, with these remarks.
       setRejectDialogOpen(false);
       setComments("");
       setSelectedExchange(null);

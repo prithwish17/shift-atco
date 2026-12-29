@@ -40,7 +40,7 @@ const AuthenticatedUsers = lazy(() => import("./pages/admin/AuthenticatedUsers")
 const ChangePassword = lazy(() => import("./pages/admin/ChangePassword"));
 const AdminSettings = lazy(() => import("./pages/admin/AdminSettings"));
 const EmployeePageNotices = lazy(() => import("./pages/admin/EmployeePageNotices"));
-const EmailLogs = lazy(() => import("./pages/admin/EmailLogs"));
+const PushDelivery = lazy(() => import("./pages/admin/PushDelivery"));
 const CronJobs = lazy(() => import("./pages/admin/CronJobs"));
 const CacheMonitoring = lazy(() => import("./pages/admin/CacheMonitoring"));
 const FeedbackInbox = lazy(() => import("./pages/admin/FeedbackInbox"));
@@ -335,7 +335,7 @@ function App() {
                     <Route path="/admin/change-password" element={<ProtectedRoute allowedRoles={['admin']}><ChangePassword /></ProtectedRoute>} />
                     <Route path="/admin/settings" element={<ProtectedRoute allowedRoles={['admin']}><AdminSettings /></ProtectedRoute>} />
                     <Route path="/admin/employee-page-notices" element={<ProtectedRoute allowedRoles={['admin']}><EmployeePageNotices /></ProtectedRoute>} />
-                    <Route path="/admin/email-logs" element={<ProtectedRoute allowedRoles={['admin']}><EmailLogs /></ProtectedRoute>} />
+                    <Route path="/admin/push-delivery" element={<ProtectedRoute allowedRoles={['admin']}><PushDelivery /></ProtectedRoute>} />
                     <Route path="/admin/cron-jobs" element={<ProtectedRoute allowedRoles={['admin']}><CronJobs /></ProtectedRoute>} />
                     <Route path="/admin/cache" element={<ProtectedRoute allowedRoles={['admin']}><CacheMonitoring /></ProtectedRoute>} />
                     <Route path="/admin/feedback" element={<ProtectedRoute allowedRoles={['admin']}><FeedbackInbox /></ProtectedRoute>} />
@@ -372,7 +372,7 @@ function App() {
                     <Route path="/supervisor/trainees" element={<ProtectedRoute allowedRoles={['supervisor', 'admin']}><TraineeDetails /></ProtectedRoute>} />
                     <Route path="/supervisor/ojt-progress" element={<ProtectedRoute allowedRoles={['supervisor', 'admin']}><SupervisorOjtProgress /></ProtectedRoute>} />
                     <Route path="/supervisor/stress-allowance-recovery" element={<ProtectedRoute allowedRoles={['supervisor', 'admin']}><StressAllowanceRecovery /></ProtectedRoute>} />
-                    <Route path="/supervisor/email-logs" element={<ProtectedRoute allowedRoles={['supervisor']}><EmailLogs portalRole="supervisor" /></ProtectedRoute>} />
+                    <Route path="/supervisor/push-delivery" element={<ProtectedRoute allowedRoles={['supervisor']}><PushDelivery portalRole="supervisor" /></ProtectedRoute>} />
                     <Route path="/supervisor/working-hours" element={<ProtectedRoute allowedRoles={['supervisor']}><WorkingHours /></ProtectedRoute>} />
                     <Route path="/supervisor/duty-report" element={<ProtectedRoute allowedRoles={['supervisor']}><DutyReport /></ProtectedRoute>} />
 

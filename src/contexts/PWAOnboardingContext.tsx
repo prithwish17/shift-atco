@@ -37,6 +37,7 @@ interface PWAOnboardingContextValue {
   shouldShowNotificationBanner: boolean;
   shouldShowIOSInstallHint: boolean;
   notificationPermission: NotificationPermission | "unsupported";
+  deviceId: string | null;
   notificationStatus: PushStatus;
   isWorking: boolean;
   installApp: () => Promise<void>;
@@ -79,6 +80,8 @@ export function PWAOnboardingProvider({ children }: { children: ReactNode }) {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [installDismissed, setInstallDismissed] = useState(() => readStoredFlag(INSTALL_DISMISSED_KEY));
   const [notificationDismissed, setNotificationDismissed] = useState(() => readStoredFlag(NOTIFICATION_DISMISSED_KEY));
+  const connecting = useRef(false);
+  const [deviceId, setDeviceId] = useState<string | null>(null);
   const [notificationEnabled, setNotificationEnabled] = useState(() => readStoredFlag(NOTIFICATION_ENABLED_KEY));
   const [installDelayElapsed, setInstallDelayElapsed] = useState(false);
   const [notificationDelayElapsed, setNotificationDelayElapsed] = useState(false);
@@ -263,6 +266,7 @@ export function PWAOnboardingProvider({ children }: { children: ReactNode }) {
     }
 
     setIsWorking(true);
+    connecting.current = true;
     setNotificationStatus("subscribing");
 
     try {
@@ -306,6 +310,7 @@ export function PWAOnboardingProvider({ children }: { children: ReactNode }) {
         throw new Error("Push subscription could not be completed.");
       }
 
+      setDeviceId(subscription);
       setNotificationEnabled(true);
       setNotificationDismissed(false);
       writeStoredFlag(NOTIFICATION_ENABLED_KEY, true);
@@ -313,11 +318,12 @@ export function PWAOnboardingProvider({ children }: { children: ReactNode }) {
 
       toast({
         title: "Notifications enabled",
-        description: "Duty alerts, approvals, and reminders will reach this device.",
+        description: "This device is registered. Send a test in Settings to check delivery.",
       });
 
       console.info("[PWA] notification permission granted and subscription saved");
     } catch (error) {
+      setDeviceId(null);
       const message = error instanceof Error ? error.message : "Subscription failed";
 
       toast({
@@ -327,30 +333,52 @@ export function PWAOnboardingProvider({ children }: { children: ReactNode }) {
       });
     } finally {
       setIsWorking(false);
+      connecting.current = false;
       setNotificationStatus("idle");
     }
   };
 
-  // Auto-ensure push subscription when permission is already granted
+  // Re-save the actual browser subscription even if the database row was lost.
   useEffect(() => {
-    if (!user || loading) return;
-    if (getNotificationPermissionState() !== "granted" || !isPushSupported()) return;
-
-    // Silently ensure subscription exists (e.g. after browser data clear)
-    (async () => {
+    let active = true;
+    setDeviceId(null);
+    if (!user?.id || loading || notificationPermission !== "granted" || !isPushSupported()) return;
+    // Local to this effect: a change of user must not wait for, or be skipped
+    // because of, the previous user's check.
+    let busy = false;
+    let lastCheck = 0;
+    const reconnect = async () => {
+      if (busy || connecting.current) return;
+      busy = true;
+      lastCheck = Date.now();
       try {
-        const registration = await navigator.serviceWorker.ready;
-        const existing = await registration.pushManager.getSubscription();
-        if (!existing) {
-          await subscribeToPush();
-        }
-        setNotificationEnabled(true);
-        writeStoredFlag(NOTIFICATION_ENABLED_KEY, true);
+        const id = await subscribeToPush();
+        if (active) setDeviceId(id);
       } catch {
-        // Non-critical — don't surface to user
+        lastCheck = 0;
+        if (active) setDeviceId(null);
+      } finally {
+        busy = false;
       }
-    })();
-  }, [user, loading]);
+    };
+    // An installed app can stay open for weeks, so also check when it is reopened.
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && Date.now() - lastCheck > 6 * 3600_000) void reconnect();
+    };
+    const onMessage = (event: MessageEvent) => {
+      if (event.data?.type === "PUSH_RECONNECT") void reconnect();
+    };
+    void reconnect();
+    window.addEventListener("online", reconnect);
+    document.addEventListener("visibilitychange", onVisible);
+    navigator.serviceWorker.addEventListener("message", onMessage);
+    return () => {
+      active = false;
+      window.removeEventListener("online", reconnect);
+      document.removeEventListener("visibilitychange", onVisible);
+      navigator.serviceWorker.removeEventListener("message", onMessage);
+    };
+  }, [user?.id, loading, notificationPermission]);
 
   return (
     <PWAOnboardingContext.Provider
@@ -361,6 +389,7 @@ export function PWAOnboardingProvider({ children }: { children: ReactNode }) {
         shouldShowNotificationBanner,
         shouldShowIOSInstallHint,
         notificationPermission,
+        deviceId,
         notificationStatus,
         isWorking,
         installApp,

@@ -6,39 +6,6 @@ import { captureError } from '@/lib/sentryHelpers';
 
 export class NotificationService {
   /**
-   * Send leave status notification to employee
-   */
-  async sendLeaveStatusNotification(
-    request: LeaveRequest,
-    status: 'Approved' | 'Rejected' | 'Cancelled'
-  ): Promise<void> {
-    const title = `Leave ${status}`;
-    const body = `Your ${request.leave_type} leave (${request.start_date} to ${request.end_date}) has been ${status.toLowerCase()}.`;
-
-    try {
-      await supabase.functions.invoke('send-notification', {
-        body: {
-          user_ids: [request.employee_id],
-          title,
-          body,
-          url: '/employee/leave',
-          category: 'leave_status',
-          metadata: {
-            leave_request_id: request.id,
-            leave_type: request.leave_type,
-            status,
-            start_date: request.start_date,
-            end_date: request.end_date,
-          },
-        },
-      });
-    } catch (err) {
-      // Fire-and-forget: log but don't throw
-      captureError(err, { tags: { silent_failure: 'true', flow: 'leave_notification' } });
-    }
-  }
-
-  /**
    * Send approval request notification to supervisor
    */
   async sendApprovalRequestNotification(
@@ -46,7 +13,8 @@ export class NotificationService {
     supervisorId: string
   ): Promise<void> {
     try {
-      await supabase.functions.invoke('send-notification', {
+      // invoke() reports HTTP failures in `error`; it does not throw.
+      const { error } = await supabase.functions.invoke('send-notification', {
         body: {
           user_ids: [supervisorId],
           title: 'New Leave Request',
@@ -61,6 +29,7 @@ export class NotificationService {
           },
         },
       });
+      if (error) throw error;
     } catch (err) {
       captureError(err, { tags: { silent_failure: 'true', flow: 'approval_request_notification' } });
     }

@@ -2807,6 +2807,22 @@ export type Database = {
       }
     }
     Functions: {
+      push_health: { Args: never; Returns: Json }
+      push_history: {
+        Args: { team?: boolean; device_id?: string | null }
+        Returns: {
+          id: string
+          recipient: string | null
+          category: string
+          state: string
+          attempts: number
+          created_at: string
+          accepted_at: string | null
+          received_at: string | null
+          opened_at: string | null
+          last_error: string | null
+        }[]
+      }
       shift_verification: {
         Args: { p_date: string; p_shift: string; p_seen: Json; p_answer?: string }
         Returns: Json

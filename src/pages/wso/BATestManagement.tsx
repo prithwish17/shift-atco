@@ -33,7 +33,6 @@ import {
 } from "@/components/ui/dialog";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
-import { getFunctionsProxyBaseUrl } from "@/lib/appConfig";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserProfile, useUsers } from "@/hooks/useUsers";
 import { useCreateBaTest, useBaTests } from "@/hooks/useBaTests";
@@ -181,76 +180,6 @@ export default function BATestManagement() {
     runRandomListGeneration();
   };
 
-  const sendBaTestNotifications = async (baTestId?: string) => {
-    const recipientIds = selectedEmployees.filter((id) => isUuidLike(id));
-    if (!recipientIds.length) return { notified: 0, skipped: selectedEmployees.length };
-
-    const formattedDate = format(selectedDate, "dd MMM yyyy");
-    const title = "BA Test Selected";
-    const body = `You have been selected for the BA test on ${formattedDate} for Team ${selectedTeam} (${teamDutyLabel} duty). Please check with the WSO.`;
-
-    const payload = {
-      user_ids: recipientIds,
-      title,
-      body,
-      url: "/employee",
-      category: "ba_test_selected",
-      metadata: {
-        ba_test_id: baTestId || null,
-        test_date: dateStr,
-        team_code: selectedTeam,
-        shift_type: teamDutyToday,
-      },
-    };
-
-    let directError: any = null;
-    try {
-      const { error } = await supabase.functions.invoke("send-notification", {
-        body: payload,
-      });
-      if (!error) {
-        return { notified: recipientIds.length, skipped: selectedEmployees.length - recipientIds.length };
-      }
-      directError = error;
-    } catch (err) {
-      directError = err;
-    }
-
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session) {
-      const base = getFunctionsProxyBaseUrl();
-      const res = await fetch(`${base}/api/functions/send-notification`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${session.access_token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(payload),
-      });
-
-      if (res.ok) {
-        return { notified: recipientIds.length, skipped: selectedEmployees.length - recipientIds.length };
-      }
-
-      const contentType = res.headers.get("content-type") || "";
-      if (contentType.includes("application/json")) {
-        const errBody = await res.json().catch(() => ({}));
-        throw new Error(
-          errBody.error ||
-          directError?.message ||
-          `Notification function failed via proxy: HTTP ${res.status}`,
-        );
-      }
-
-      throw new Error(
-        directError?.message ||
-        `Notification function failed via proxy: HTTP ${res.status}`,
-      );
-    }
-
-    throw directError instanceof Error ? directError : new Error("Failed to send BA test notifications.");
-  };
-
   const saveBaTest = () => {
     if (!user || selectedEmployees.length === 0) return;
 
@@ -262,28 +191,18 @@ export default function BATestManagement() {
       test_date: format(selectedDate, "yyyy-MM-dd"),
       test_time: new Date().toISOString(),
     }, {
-      onSuccess: async (savedTest) => {
-        toast({ title: "BA Test saved", description: "Test list has been saved successfully." });
-
-        try {
-          const result = await sendBaTestNotifications(savedTest?.id);
-          if (result.notified > 0) {
-            toast({
-              title: "BA notifications sent",
-              description: `Sent push and in-app notifications to ${result.notified} selected employee${result.notified === 1 ? "" : "s"}.`,
-            });
-          }
-          if (result.skipped > 0) {
-            toast({
-              title: "Some notifications skipped",
-              description: `${result.skipped} selected employee${result.skipped === 1 ? " was" : "s were"} skipped because no linked user account was available.`,
-              variant: "destructive",
-            });
-          }
-        } catch (notifyErr: any) {
+      onSuccess: () => {
+        // The database notifies everyone selected as part of saving the list.
+        const linked = selectedEmployees.filter((id) => isUuidLike(id)).length;
+        const skipped = selectedEmployees.length - linked;
+        toast({
+          title: "BA Test saved",
+          description: `${linked} selected employee${linked === 1 ? "" : "s"} will be notified.`,
+        });
+        if (skipped > 0) {
           toast({
-            title: "BA test saved but notification failed",
-            description: notifyErr?.message || "The BA test was saved, but notifications could not be sent.",
+            title: "Some employees will not be notified",
+            description: `${skipped} selected employee${skipped === 1 ? " has" : "s have"} no linked user account.`,
             variant: "destructive",
           });
         }

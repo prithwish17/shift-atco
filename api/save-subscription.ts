@@ -46,7 +46,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return res.status(400).json({ error: "Missing required subscription fields" });
   }
 
-  const targetUrl = new URL("/rest/v1/push_subscriptions?on_conflict=user_id,endpoint", SUPABASE_URL);
+  const targetUrl = new URL("/rest/v1/push_subscriptions?select=id&on_conflict=user_id,endpoint", SUPABASE_URL);
 
   try {
     const response = await fetch(targetUrl.toString(), {
@@ -55,7 +55,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         apikey: SUPABASE_ANON_KEY,
         Authorization: authHeader,
         "Content-Type": "application/json",
-        Prefer: "resolution=merge-duplicates,return=minimal",
+        Prefer: "resolution=merge-duplicates,return=representation",
       },
       body: JSON.stringify({
         user_id,
@@ -72,7 +72,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       return res.status(response.status).send(body);
     }
 
-    return res.status(204).end();
+    const [device] = await response.json();
+    return res.status(200).json({ id: device.id });
   } catch (error: any) {
     console.error("[Save Subscription Error]", error);
     return res.status(502).json({

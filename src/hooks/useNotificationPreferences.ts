@@ -4,7 +4,6 @@ import { useAuth } from "@/contexts/AuthContext";
 
 export interface NotificationPreference {
   event_type: string;
-  email: boolean;
   push: boolean;
   in_app: boolean;
 }
@@ -14,12 +13,14 @@ const EVENT_TYPE_LABELS: Record<string, string> = {
   leave_status: "Leave Approvals / Rejections",
   leave_request: "New Leave Requests (Approvers)",
   duty_exchange: "Duty Exchange Updates",
-  duty_change: "Duty Schedule Changes",
-  ope_reminder: "OPE Duty Reminders",
+  duty_change: "Duty Changes and Reminders",
+  ope_reminder: "Extra Duty (OPE) Reminders",
   license_expiry: "License / Rating Expiry Alerts",
   compoff_expiry: "Comp-Off Expiry Alerts",
   compoff_expired: "Comp-Off Expired",
   license_expired: "License / Rating Expired",
+  feedback: "Feedback submissions",
+  push_test: "Test notification",
   general: "General Notifications",
 };
 

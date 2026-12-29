@@ -546,19 +546,7 @@ export function useCancelApprovedLeaveRequest() {
             await restoreScheduleAfterLeaveCancellation(data as LeaveRequest);
             await restoreLeaveBalance(data as LeaveRequest);
 
-            // Fire-and-forget push notification for cancellation
-            const cancelled = data as LeaveRequest;
-            supabase.functions.invoke('send-notification', {
-                body: {
-                    user_ids: [cancelled.employee_id],
-                    title: 'Leave Cancelled',
-                    body: `Your ${cancelled.leave_type} leave (${cancelled.start_date} to ${cancelled.end_date}) has been cancelled.`,
-                    url: '/employee/leave',
-                    category: 'leave_status',
-                    metadata: { leave_request_id: cancelled.id, leave_type: cancelled.leave_type, status: 'Cancelled', start_date: cancelled.start_date, end_date: cancelled.end_date },
-                },
-            }).catch((err: unknown) => captureError(err, { tags: { silent_failure: 'true', flow: 'leave_cancellation_notification' } }));
-
+            // The database notifies the employee when the status changes.
             return data;
         },
         onSuccess: (data) => {
@@ -663,22 +651,7 @@ export function useReviewLeaveRequest() {
                 await deductLeaveBalance(data as LeaveRequest);
             }
 
-            // Fire-and-forget push notification
-            const req = data as LeaveRequest;
-            const statusLabel = req.status === 'Approved' ? 'Approved' : req.status === 'Rejected' ? 'Rejected' : null;
-            if (statusLabel) {
-                supabase.functions.invoke('send-notification', {
-                    body: {
-                        user_ids: [req.employee_id],
-                        title: `Leave ${statusLabel}`,
-                        body: `Your ${req.leave_type} leave (${req.start_date} to ${req.end_date}) has been ${statusLabel.toLowerCase()}.`,
-                        url: '/employee/leave',
-                        category: 'leave_status',
-                        metadata: { leave_request_id: req.id, leave_type: req.leave_type, status: req.status, start_date: req.start_date, end_date: req.end_date },
-                    },
-                }).catch((err: unknown) => captureError(err, { tags: { silent_failure: 'true', flow: 'leave_review_notification' } }));
-            }
-
+            // The database notifies the employee when the status changes.
             return data;
         },
         onSuccess: (data) => {

@@ -1,6 +1,6 @@
 import { supabase } from '../_shared/supabase.ts'
 import { logApiCall } from '../_shared/logger.ts'
-import { notifyUsers } from '../_shared/notify.ts'
+import { tryNotify } from '../_shared/catchUp.ts'
 
 const JOB_NAME = 'expire-records'
 const ENDPOINT = '/functions/v1/expire-records'
@@ -15,90 +15,91 @@ Deno.serve(async (_req) => {
   let status: 'success' | 'error' = 'success'
   let message = ''
   let total   = 0
+  let failed  = 0
 
   try {
     const today = new Date().toISOString().split('T')[0]
 
     // ── Pre-update: Collect records about to expire and notify ──
+    // A failed notice is stored and retried, so the record still expires. Only
+    // if it cannot even be stored does the record wait for the next run; the
+    // dedupe key stops anyone hearing twice.
+    const untold: Record<string, string[]> = {
+      comp_off_ledger: [], employee_licenses: [], unit_endorsements: [], medical_certificates: [],
+    }
+    const tell = async (table: string, id: string, params: Parameters<typeof tryNotify>[0]) => {
+      if (await tryNotify({ ...params, dedupeKey: `expired:${table}:${id}:${params.metadata?.expiry_date}` })) return
+      untold[table].push(id)
+      failed++
+    }
 
     // Comp-off (employee_id is UUID)
-    const { data: expiringCompOffs } = await supabase
+    const { data: expiringCompOffs, error: coErr } = await supabase
       .from('comp_off_ledger')
-      .select('employee_id, duty_date, expiry_date')
+      .select('id, employee_id, duty_date, expiry_date')
       .eq('status', 'available')
       .lt('expiry_date', today)
+    if (coErr) throw coErr
 
     for (const co of (expiringCompOffs || []) as any[]) {
       if (!co.employee_id) continue
-      await notifyUsers({
+      await tell('comp_off_ledger', co.id, {
         user_ids: [co.employee_id],
         title: 'Comp-Off Expired',
         body: `Your comp-off${co.duty_date ? ' earned on ' + formatDate(co.duty_date) : ''} has expired (expired on ${co.expiry_date ? formatDate(co.expiry_date) : 'today'}). Please note it can no longer be availed.`,
         url: '/employee/comp-off',
         category: 'compoff_expired',
         metadata: { duty_date: co.duty_date, expiry_date: co.expiry_date },
-        emailTemplate: 'compoff_expired',
-        emailData: {
-          duty_date: co.duty_date ? formatDate(co.duty_date) : undefined,
-          expiry_date: co.expiry_date ? formatDate(co.expiry_date) : 'today',
-        },
       })
     }
 
     // Licenses (user_id is UUID)
-    const { data: expiringLicenses } = await supabase
+    const { data: expiringLicenses, error: licErr } = await supabase
       .from('employee_licenses')
-      .select('user_id, license_type, expiry_date')
+      .select('id, user_id, license_type, expiry_date')
       .eq('status', 'valid')
       .lt('expiry_date', today)
+    if (licErr) throw licErr
 
     for (const lic of (expiringLicenses || []) as any[]) {
       if (!lic.user_id) continue
-      await notifyUsers({
+      await tell('employee_licenses', lic.id, {
         user_ids: [lic.user_id],
         title: 'License Expired',
         body: `Your ${(lic.license_type || 'license').toUpperCase()} license has expired (expired on ${lic.expiry_date ? formatDate(lic.expiry_date) : 'today'}). Please renew it at the earliest.`,
         url: '/employee/licenses',
         category: 'license_expired',
         metadata: { license_type: lic.license_type, expiry_date: lic.expiry_date, item_type: (lic.license_type || 'License').toUpperCase() + ' License' },
-        emailTemplate: 'license_expired',
-        emailData: {
-          item_type: (lic.license_type || 'License').toUpperCase() + ' License',
-          expiry_date: lic.expiry_date ? formatDate(lic.expiry_date) : 'today',
-        },
       })
     }
 
     // Endorsements (employee_id is UUID)
-    const { data: expiringEndorsements } = await supabase
+    const { data: expiringEndorsements, error: ueErr } = await supabase
       .from('unit_endorsements')
-      .select('employee_id, position, airport, expiry_date')
+      .select('id, employee_id, position, airport, expiry_date')
       .eq('status', 'valid')
       .lt('expiry_date', today)
+    if (ueErr) throw ueErr
 
     for (const ue of (expiringEndorsements || []) as any[]) {
       if (!ue.employee_id) continue
-      await notifyUsers({
+      await tell('unit_endorsements', ue.id, {
         user_ids: [ue.employee_id],
         title: 'Unit Endorsement Expired',
         body: `Your ${ue.position || ''} endorsement${ue.airport ? ' at ' + ue.airport : ''} has expired (expired on ${ue.expiry_date ? formatDate(ue.expiry_date) : 'today'}). Please renew it at the earliest.`,
         url: '/employee/licenses',
         category: 'license_expired',
         metadata: { position: ue.position, airport: ue.airport, expiry_date: ue.expiry_date, item_type: `${ue.position || 'Unit'} Endorsement${ue.airport ? ' (' + ue.airport + ')' : ''}` },
-        emailTemplate: 'license_expired',
-        emailData: {
-          item_type: `${ue.position || 'Unit'} Endorsement${ue.airport ? ' (' + ue.airport + ')' : ''}`,
-          expiry_date: ue.expiry_date ? formatDate(ue.expiry_date) : 'today',
-        },
       })
     }
 
     // Medical certificates (employee_id is UUID, skip CA35)
-    const { data: expiringMedCerts } = await supabase
+    const { data: expiringMedCerts, error: mcErr } = await supabase
       .from('medical_certificates')
-      .select('employee_id, medical_class, expiry_date')
+      .select('id, employee_id, medical_class, expiry_date')
       .eq('status', 'valid')
       .lt('expiry_date', today)
+    if (mcErr) throw mcErr
 
     if (expiringMedCerts?.length) {
       // Collect CA35 user IDs from training records
@@ -128,39 +129,29 @@ Deno.serve(async (_req) => {
         if (!mc.employee_id) continue
         const empId = userToEmpId.get(mc.employee_id)
         if (empId && ca35EmpIds.has(empId)) continue // skip CA35
-        await notifyUsers({
+        await tell('medical_certificates', mc.id, {
           user_ids: [mc.employee_id],
           title: 'Medical Certificate Expired',
           body: `Your ${mc.medical_class || ''} medical certificate has expired (expired on ${mc.expiry_date ? formatDate(mc.expiry_date) : 'today'}). Please renew it at the earliest.`,
           url: '/employee/licenses',
           category: 'license_expired',
           metadata: { medical_class: mc.medical_class, expiry_date: mc.expiry_date, item_type: `${mc.medical_class || ''} Medical Certificate` },
-          emailTemplate: 'license_expired',
-          emailData: {
-            item_type: `${mc.medical_class || ''} Medical Certificate`,
-            expiry_date: mc.expiry_date ? formatDate(mc.expiry_date) : 'today',
-          },
         })
       }
     }
 
     // ── Original expiration updates ──
+    const expire = (table: string, from: string) => {
+      const query = supabase.from(table)
+        .update({ status: 'expired' }, { count: 'exact' })
+        .eq('status', from).lt('expiry_date', today)
+      return untold[table].length ? query.not('id', 'in', `(${untold[table].join(',')})`) : query
+    }
     const tasks = [
-      supabase.from('comp_off_ledger')
-        .update({ status: 'expired' }, { count: 'exact' })
-        .eq('status', 'available').lt('expiry_date', today),
-
-      supabase.from('employee_licenses')
-        .update({ status: 'expired' }, { count: 'exact' })
-        .eq('status', 'valid').lt('expiry_date', today),
-
-      supabase.from('unit_endorsements')
-        .update({ status: 'expired' }, { count: 'exact' })
-        .eq('status', 'valid').lt('expiry_date', today),
-
-      supabase.from('medical_certificates')
-        .update({ status: 'expired' }, { count: 'exact' })
-        .eq('status', 'valid').lt('expiry_date', today),
+      expire('comp_off_ledger', 'available'),
+      expire('employee_licenses', 'valid'),
+      expire('unit_endorsements', 'valid'),
+      expire('medical_certificates', 'valid'),
     ]
 
     const results = await Promise.all(tasks)
@@ -176,6 +167,7 @@ Deno.serve(async (_req) => {
       `endorsements=${counts[2]}`,
       `medicals=${counts[3]}`,
     ].join(', ')
+    if (failed) throw new Error(`${message}; ${failed} notice(s) failed and will be retried on the next run`)
 
   } catch (err) {
     status  = 'error'

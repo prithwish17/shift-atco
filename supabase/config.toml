@@ -61,3 +61,10 @@ entrypoint = "./functions/debug-rpc/index.ts"
 # Specifies static files to be bundled with the function. Supports glob patterns.
 # For example, if you want to serve static HTML pages in your function:
 # static_files = [ "./functions/debug-rpc/*.html" ]
+
+# Authenticate the caller with auth.getUser inside these functions.
+[functions.notification-preferences]
+verify_jwt = false
+
+[functions.send-notification]
+verify_jwt = false
