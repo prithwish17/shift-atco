@@ -1,4 +1,5 @@
 import { BaTestBanner } from "@/components/dashboard/BaTestBanner";
+import { BirthdayBoard } from "@/components/dashboard/BirthdayBoard";
 import { Board, DonutRing, Pill } from "@/components/dashboard/Board";
 import React, { useMemo } from "react";
 import { DashboardLayout } from "@/components/DashboardLayout";
@@ -719,6 +720,13 @@ export default function EmployeeDashboard() {
             ))}
           </div>
         </Board>
+
+        <BirthdayBoard
+          today={today}
+          userId={user?.id}
+          userName={profile?.full_name}
+          isOwnBirthday={birthdayInDays === 0}
+        />
 
         <div className="grid grid-cols-1 gap-4 md:gap-6 lg:grid-cols-2">
           <Board
