@@ -46,6 +46,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useUserProfile, useUsers } from "@/hooks/useUsers";
 import { buildEmployeeLicenseHealth, getHealthStatusLabel, type LicenseWithExtras } from "@/hooks/useLicenseDashboard";
 import { extractTraineeMilestone, formatTraineeDate, getScheduledTraineeMilestone, getTraineeStatusBadgeClass, getTraineeStatusLabel } from "@/lib/traineeMilestones";
+import { getMasterDos, getRetirement } from "@/lib/retirement";
 import { cn } from "@/lib/utils";
 import ProfilePictureUpload from "@/components/ProfilePictureUpload";
 import { NotificationSettings } from "@/components/NotificationSettings";
@@ -392,6 +393,8 @@ export default function EmployeeProfile() {
     setIsEditing(false);
   };
 
+  const retirement = getRetirement(getMasterDos(profile?.profile_details));
+
   const completionDates = useMemo(
     () =>
       Object.entries((profile?.linked_training_record?.completion_dates as Record<string, string> | undefined) || {})
@@ -672,6 +675,11 @@ export default function EmployeeProfile() {
                     <p className="mt-1 text-sm font-semibold">{formatProfileDate(profileData.dateOfJoining)}</p>
                   </div>
                   <div className="rounded-2xl border border-slate-200/80 p-3 dark:border-slate-800">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-700 dark:text-slate-300">Retirement</p>
+                    <p className="mt-1 text-sm font-semibold">{retirement?.date ?? "Not set"}</p>
+                    {retirement ? <p className="text-xs text-slate-600 dark:text-slate-300">{retirement.remaining}</p> : null}
+                  </div>
+                  <div className="rounded-2xl border border-slate-200/80 p-3 dark:border-slate-800">
                     <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-700 dark:text-slate-300">Stream</p>
                     <p className="mt-1 text-sm font-semibold">{profileData.stream || "Not set"}</p>
                   </div>
@@ -806,6 +814,7 @@ export default function EmployeeProfile() {
                       <EditableField icon={Building2} label="Department" value={profileData.department} onChange={(value) => setProfileData({ ...profileData, department: value })} placeholder="e.g. ATC Operations" isEditing={isEditing} onActivateEdit={() => setIsEditing(true)} />
                       <ReadOnlyField icon={Award} label="Highest Rating" value={highestRating} />
                       <EditableField icon={Calendar} label="Date of Joining" type="date" value={profileData.dateOfJoining} onChange={(value) => setProfileData({ ...profileData, dateOfJoining: value })} isEditing={isEditing} onActivateEdit={() => setIsEditing(true)} />
+                      <ReadOnlyField icon={Calendar} label="Retirement Date" value={retirement ? `${retirement.date} · ${retirement.remaining}` : ""} />
                       <ReadOnlyField icon={Calendar} label="Current Shift" value={profileData.currentShift ? `Shift ${profileData.currentShift.toUpperCase()}` : "-"} />
                       <ReadOnlyField icon={Building2} label="Stream" value={profileData.stream} />
                     </div>

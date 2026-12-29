@@ -3,7 +3,7 @@ import { BirthdayBoard } from "@/components/dashboard/BirthdayBoard";
 import { Board, DonutRing, Pill } from "@/components/dashboard/Board";
 import React, { useMemo } from "react";
 import { DashboardLayout } from "@/components/DashboardLayout";
-import { Calendar, CalendarDays, FileText, Clock, Shield, Users, AlertTriangle, CheckCircle, Award, Mail, Waves, Phone, MapPin, Hash, ArrowLeftRight, Cake, Briefcase } from "lucide-react";
+import { Calendar, CalendarDays, FileText, Clock, Shield, Users, AlertTriangle, CheckCircle, Award, Mail, Waves, Phone, MapPin, Hash, ArrowLeftRight, Cake, Briefcase, CalendarCheck } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { useUserProfile } from "@/hooks/useUsers";
@@ -21,6 +21,7 @@ import { extractTraineeMilestone, getScheduledTraineeMilestone } from "@/lib/tra
 import { OjtDashboardSummary } from "@/components/ojt/OjtDashboardSummary";
 import { AnnouncementBanner } from "@/components/announcements/AnnouncementBanner";
 import { format, addDays, isSameDay, parse, parseISO, startOfMonth, endOfMonth, eachDayOfInterval, isAfter, isBefore, startOfDay, differenceInCalendarDays, differenceInYears } from "date-fns";
+import { getMasterDos, getRetirement } from "@/lib/retirement";
 import { parseRosterDate } from "@/lib/rosterDate";
 import { dropOffTeamRosterRows } from "@/lib/shiftRoster";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -423,6 +424,8 @@ export default function EmployeeDashboard() {
     const doj = parseProfileDate((profile as any)?.date_of_joining);
     return doj ? Math.max(differenceInYears(new Date(), doj), 0) : null;
   })();
+
+  const retirement = getRetirement(getMasterDos(profile?.profile_details));
 
   const nextHolidayDuty = nextHoliday
     ? nextHolidaySchedule.find((entry) => entry.duty_date === nextHoliday.holiday_date) ?? null
@@ -1068,6 +1071,19 @@ export default function EmployeeDashboard() {
                   {formatProfileDate((profile as any)?.date_of_joining)}
                   {serviceYears !== null ? (
                     <span className="ml-1 text-gray-500 dark:text-gray-400">· {serviceYears} yr{serviceYears === 1 ? "" : "s"}</span>
+                  ) : null}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between py-2">
+                <div className="flex items-center gap-2 text-xs md:text-sm text-gray-700 dark:text-gray-300">
+                  <CalendarCheck className="size-3 md:size-4 text-green-600 dark:text-green-400" />
+                  <span>Retirement Date</span>
+                </div>
+                <span className="text-right text-xs md:text-sm font-medium text-gray-900 dark:text-gray-100">
+                  {retirement?.date ?? "—"}
+                  {retirement ? (
+                    <span className="ml-1 text-gray-500 dark:text-gray-400">· {retirement.remaining}</span>
                   ) : null}
                 </span>
               </div>

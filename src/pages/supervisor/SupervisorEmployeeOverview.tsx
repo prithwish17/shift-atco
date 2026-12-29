@@ -40,6 +40,7 @@ import {
 } from "@/hooks/useLicenseDashboard";
 import { type LeaveRequest } from "@/hooks/useLeaveRequests";
 import { getLeaveTypeLabel } from "@/lib/leaveConstants";
+import { getMasterDos, getRetirement } from "@/lib/retirement";
 import { cn } from "@/lib/utils";
 
 /* ── helpers ─────────────────────────────────────────────────────────── */
@@ -251,6 +252,7 @@ export default function SupervisorEmployeeOverview() {
   }
 
   const details = (profile.profile_details || {}) as Record<string, unknown>;
+  const retirement = getRetirement(getMasterDos(details));
   const detail = (key: string) => {
     const value = details[key];
     return value === null || value === undefined || value === "" ? null : String(value);
@@ -585,6 +587,7 @@ export default function SupervisorEmployeeOverview() {
                 <DetailRow label="Date of birth" value={profile.date_of_birth ? formatDisplayDate(profile.date_of_birth) : null} />
                 <DetailRow label="Gender" value={profile.gender} />
                 <DetailRow label="Date of joining" value={profile.date_of_joining ? formatDisplayDate(profile.date_of_joining) : null} />
+                <DetailRow label="Retirement date" value={retirement ? `${retirement.date} · ${retirement.remaining}` : null} />
                 <DetailRow label="Department" value={profile.department} />
                 <DetailRow label="Address" value={profile.address} />
                 {kolkataJoining ? <DetailRow label="Joined Kolkata" value={formatDisplayDate(kolkataJoining)} /> : null}

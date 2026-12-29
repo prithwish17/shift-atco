@@ -40,6 +40,7 @@ import { useQuery } from "@tanstack/react-query";
 import { supabase } from "@/integrations/supabase/client";
 import { useLeaveApiUrl, useLeaveRefresh } from "@/hooks/useLeaveData";
 import { scheduleKeys, SCHEDULE_QUERY_OPTIONS } from "@/lib/scheduleQueryConfig";
+import { getRetirement, type Retirement } from "@/lib/retirement";
 import { getAttendanceShiftTokens } from "@/lib/teamDutyRotation";
 import { useDebounce } from "use-debounce";
 const OFF_DUTY_CODES = new Set(["NO", "CO", "SAT", "SUN", "CH", "NH", "NA", "SL", "GO", "TR", "LEAVE"]);
@@ -70,10 +71,18 @@ type LatestRegistrationRecord = {
   created_at: string;
 };
 
+type EmployeeSearchProfile = {
+  employee_id: string | null;
+  full_name: string | null;
+  current_shift: string | null;
+  master_dos: string | null;
+};
+
 type EmployeeSuggestionRow = {
   employee_code: string;
   full_name: string;
   current_shift: string;
+  retirement?: Retirement | null;
 };
 
 function isOnDuty(dutyCode: string | null | undefined): boolean {
@@ -201,7 +210,9 @@ export default function SupervisorDashboard() {
         await Promise.all([
           supabase
             .from("profiles")
-            .select("employee_id, full_name, current_shift")
+            .select<string, EmployeeSearchProfile>(
+              "employee_id, full_name, current_shift, master_dos:profile_details->>master_dos",
+            )
             .or(`full_name.ilike.%${search}%,employee_id.ilike.%${search}%`)
             .neq("is_hidden", true)
             .limit(12),
@@ -219,6 +230,7 @@ export default function SupervisorDashboard() {
             employee_code: row.employee_id,
             full_name: row.full_name || row.employee_id,
             current_shift: row.current_shift || "",
+            retirement: getRetirement(row.master_dos),
           });
         });
       }
@@ -439,6 +451,11 @@ export default function SupervisorDashboard() {
                             {e.employee_code}{" "}
                             {e.current_shift && "· " + e.current_shift.toUpperCase() + " shift"}
                           </span>
+                          {e.retirement && (
+                            <span className="block text-xs text-muted-foreground">
+                              Retirement: {e.retirement.date} · {e.retirement.remaining}
+                            </span>
+                          )}
                         </span>
                         <ChevronRight className="size-4" />
                       </button>
