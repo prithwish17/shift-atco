@@ -39,96 +39,92 @@ export type VerificationResult = VerificationSummary | { stale: true } | null;
 export const isStale = (result: VerificationResult | undefined): result is { stale: true } =>
   !!result && "stale" in result;
 
-const STATE_TITLE: Record<VerificationState, string> = {
-  unknown: "Not yet confirmed on WhatsApp",
-  pending: "Reported as not yet published",
-  published: "Published · Match unverified",
-  verified: "Employees confirm a match",
-  disputed: "Possible discrepancy · Check WhatsApp",
-  outdated: "May be outdated · Check WhatsApp",
-  conflict: "Conflicting reports · Check WhatsApp",
-};
-
-const MY_ANSWER_TITLE: Record<VerificationAnswer, string> = {
-  pending: "You reported it’s not published yet",
-  published: "You reported it’s published on WhatsApp",
-  match: "You confirmed a match",
-  different: STATE_TITLE.disputed,
-};
-
-/** What the viewer can do.  `ask` and `compare` are the only ones that are questions. */
-export type VerificationMode = "ask" | "compare" | "manage" | "read";
+/**
+ * How the bar is drawn.  `ask` and `compare` are questions and get a card with
+ * buttons; `answered` and `read` are one small line.  Only somebody on the shift
+ * who has not answered is prompted; `compare` opens only when they choose it.
+ */
+export type VerificationMode = "ask" | "compare" | "answered" | "read";
 export type VerificationTone = "neutral" | "good" | "warn" | "danger";
+/** The question the viewer has opened from the small line. */
+export type OpenQuestion = "ask" | "compare" | null;
 
 export interface VerificationView {
   mode: VerificationMode;
   tone: VerificationTone;
   title: string;
+  /** Second line of a card; empty for the small line. */
   detail: string;
-  /** Shorter wording for phones. */
-  shortDetail: string;
 }
 
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/** After reporting that it is published, there is something to compare it with. */
+export const canCompare = (summary: VerificationSummary) =>
+  summary.eligible && summary.compare && summary.mine === "published";
+
+/** The small line: warnings first, then who said what. */
+function summaryLine({ state, published, issues, mine }: VerificationSummary): string {
+  if (state === "outdated") {
+    return `May be outdated · ${count(issues, "discrepancy", "discrepancies")} reported · Check WhatsApp`;
+  }
+  if (issues > 0) {
+    if (mine === "different" && issues === 1) return "You reported a discrepancy · Check WhatsApp";
+    return `${count(issues, "discrepancy", "discrepancies")} reported · Check WhatsApp`;
+  }
+  if (state === "conflict") return "Reports conflict on whether it’s published · Check WhatsApp";
+
+  // The viewer's own report is in the total, unless they said "not yet".
+  const others = published - (mine && mine !== "pending" ? 1 : 0);
+  if (mine === "pending") {
+    return `You said it’s not published yet${others > 0 ? ` · ${count(others, "person", "people")} said it is` : ""}`;
+  }
+  if (state === "verified") return `Matches WhatsApp · ${count(published, "person", "people")} reported it`;
+  if (mine === "match") {
+    return `You confirmed it matches WhatsApp${others > 0 ? ` · ${count(others, "other report", "other reports")}` : ""}`;
+  }
+  if (mine) {
+    return others > 0
+      ? `You and ${count(others, "other", "others")} said it’s published on WhatsApp`
+      : "You said it’s published on WhatsApp";
+  }
+  if (state === "pending") return "Reported as not published on WhatsApp yet";
+  if (published > 0) return `${count(published, "person", "people")} said it’s published on WhatsApp`;
+  return "No one has confirmed it’s on WhatsApp yet";
+}
+
 export function describeVerification(
   summary: VerificationSummary,
-  { editing = false, skipped = false }: { editing?: boolean; skipped?: boolean } = {},
+  open: OpenQuestion = null,
 ): VerificationView {
   const { state, eligible, prompt, mine, published, issues } = summary;
   const warn = issues > 0 || state === "conflict";
   const tone: VerificationTone =
     state === "outdated" ? "danger" : warn ? "warn" : state === "verified" ? "good" : "neutral";
+  const caution = "Check WhatsApp before relying on this roster.";
 
+  if (eligible && open === "compare" && canCompare(summary)) {
+    return {
+      mode: "compare",
+      tone,
+      title: "Does this roster match WhatsApp?",
+      detail: warn ? caution : "Compare the names and positions on this page.",
+    };
+  }
   const wantsAnswer = state === "unknown" || (prompt && state !== "verified");
-  const mode: VerificationMode = !eligible
-    ? "read"
-    : editing || (!mine && wantsAnswer)
-      ? "ask"
-      : mine === "published" && summary.compare && !skipped
-        ? "compare"
-        : "manage";
-
-  const title =
-    mode === "ask"
-      ? "Shift Roster published on WhatsApp?"
-      : mode === "compare"
-        ? "Any discrepancies with the published roster?"
-        : state === "unknown" && mine
-          ? MY_ANSWER_TITLE[mine]
-          : STATE_TITLE[state];
-
-  const reports = [
-    published > 0 && count(published, "report of publication", "reports of publication"),
-    issues > 0 && count(issues, "discrepancy", "discrepancies"),
-  ].filter(Boolean);
-  const join = (...parts: string[]) => [...reports, ...parts].filter(Boolean).join(" · ");
-
-  if (mode === "ask" || mode === "compare") {
-    if (warn) {
-      const text = join("Check WhatsApp before relying on this roster.");
-      return { mode, tone, title, detail: text, shortDetail: text };
-    }
+  if (eligible && (open === "ask" || (!mine && wantsAnswer))) {
     return {
-      mode,
+      mode: "ask",
       tone,
-      title,
-      detail: join("Help your team spot outdated assignments."),
-      shortDetail: join(mode === "compare" ? "Flag changes." : "Help flag changes."),
+      title: "Shift Roster published on WhatsApp?",
+      detail: warn
+        ? caution
+        : published > 0 && !mine
+          ? `${count(published, "person", "people")} said yes`
+          : "Your answer helps the whole team.",
     };
   }
-
-  const none = published === 0 && state !== "unknown" ? "No publication reports yet" : "";
-  if (mode === "read" && state === "unknown") {
-    return {
-      mode,
-      tone,
-      title,
-      detail: join("Controllers on this shift can report it."),
-      shortDetail: join("Those on shift can report it."),
-    };
-  }
-  return { mode, tone, title, detail: join(none), shortDetail: join(none) };
+  return { mode: eligible ? "answered" : "read", tone, title: summaryLine(summary), detail: "" };
 }
 
 /** Hours after midnight IST on the duty date at which each shift ends. */

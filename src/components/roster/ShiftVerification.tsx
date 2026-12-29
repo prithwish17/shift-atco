@@ -5,10 +5,12 @@ import { supabase } from "@/integrations/supabase/client";
 import { cn } from "@/lib/utils";
 import { toShiftCode, type ShiftCode } from "@/lib/shiftRoster";
 import {
+  canCompare,
   describeVerification,
   isStale,
   verificationErrorMessage,
   verificationPollInterval,
+  type OpenQuestion,
   type VerificationAnswer,
   type VerificationResult,
   type VerificationTone,
@@ -35,6 +37,12 @@ const ICON: Record<VerificationTone, string> = {
   warn: "text-amber-600",
   danger: "text-destructive",
 };
+const TEXT: Record<VerificationTone, string> = {
+  neutral: "",
+  good: "",
+  warn: "font-medium text-amber-700 dark:text-amber-400",
+  danger: "font-medium text-destructive",
+};
 const ACTION =
   "min-h-9 rounded-lg px-2.5 text-xs font-semibold sm:min-h-8 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
@@ -48,9 +56,7 @@ function ShiftVerification({ date, shift, userId, rows }: Props) {
     [rows, shift],
   );
   const key = ["shift-verification", userId, date, shift, seen];
-  const [editing, setEditing] = useState(false);
-  const [skippedRows, setSkippedRows] = useState<RosterEntry[] | null>(null);
-  const skipped = skippedRows === rows;
+  const [open, setOpen] = useState<OpenQuestion>(null);
 
   async function request(answer?: VerificationAnswer | "undo") {
     const { data, error } = await supabase.rpc("shift_verification", {
@@ -82,8 +88,7 @@ function ShiftVerification({ date, shift, userId, rows }: Props) {
     onSuccess: async (result, _answer, context) => {
       await client.cancelQueries({ queryKey: context.key, exact: true });
       client.setQueryData(context.key, result);
-      setEditing(false);
-      setSkippedRows(null);
+      setOpen(null);
     },
   });
 
@@ -125,98 +130,101 @@ function ShiftVerification({ date, shift, userId, rows }: Props) {
   // Closed for this shift, or the first answer has not arrived.
   if (!data) return null;
 
-  const { mode, tone, title, detail, shortDetail } = describeVerification(data, { editing, skipped });
+  const { mode, tone, title, detail } = describeVerification(data, open);
   const Icon = tone === "good" ? CheckCircle2 : tone === "neutral" ? MessageCircle : AlertTriangle;
-  const compare = mode === "compare";
-  const canCompare = data.mine === "published" && data.compare;
   const problem = save.isError
     ? verificationErrorMessage(save.error)
     : isStale(save.data)
       ? "The roster changed before your answer was saved. Please answer again."
       : null;
+  const alert = problem && (
+    <p role="alert" className="text-xs text-destructive">
+      {problem}
+    </p>
+  );
   const vote = (answer: VerificationAnswer | "undo") => save.mutate(answer);
 
-  return (
-    <div
-      className={cn(
-        "flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border px-3 py-1.5",
-        BOX[tone],
-      )}
-    >
-      <div className="flex min-w-0 flex-1 basis-[180px] items-center gap-2 sm:basis-[240px]">
-        <Icon aria-hidden className={cn("hidden size-4 shrink-0 sm:block", ICON[tone])} />
-        <div className="min-w-0 text-sm leading-5 sm:text-xs">
-          <div aria-live="polite">
-            <p className="font-semibold sm:text-[13px]">{title}</p>
-            {detail && (
-              <p className="text-xs text-muted-foreground">
-                <span className="sm:hidden">{shortDetail}</span>
-                <span className="hidden sm:inline">{detail}</span>
-              </p>
-            )}
-          </div>
-          {problem && (
-            <p role="alert" className="text-xs text-destructive">
-              {problem}
-            </p>
-          )}
-        </div>
-      </div>
-      {mode !== "read" && (
-        <fieldset
-          disabled={save.isPending}
-          aria-label={title}
-          aria-busy={save.isPending}
-          className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1 disabled:opacity-60"
-        >
-          {mode === "manage" ? (
-            <>
+  if (mode === "answered" || mode === "read") {
+    const link =
+      "rounded px-1.5 py-1.5 font-semibold hover:underline disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+    return (
+      <div className="px-1">
+        <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+          <Icon aria-hidden className={cn("size-3.5 shrink-0", ICON[tone])} />
+          <p aria-live="polite" className={cn("min-w-0 flex-1", TEXT[tone])}>
+            {title}
+          </p>
+          {mode === "answered" && (
+            <div className="flex shrink-0 items-center">
               <button
                 type="button"
-                className={cn(ACTION, "text-primary hover:underline")}
-                onClick={() => (canCompare ? setSkippedRows(null) : setEditing(true))}
+                disabled={save.isPending}
+                className={cn(link, "text-primary")}
+                onClick={() => setOpen(canCompare(data) ? "compare" : "ask")}
               >
-                {canCompare ? "Compare" : data.mine ? "Change" : "Report"}
+                {canCompare(data) ? "Compare" : data.mine ? "Change" : "Report"}
               </button>
               {data.mine && (
-                <button
-                  type="button"
-                  className={cn(ACTION, "text-muted-foreground hover:underline")}
-                  onClick={() => vote("undo")}
-                >
+                <button type="button" disabled={save.isPending} className={link} onClick={() => vote("undo")}>
                   Undo
                 </button>
               )}
-            </>
-          ) : (
-            <>
-              <button
-                type="button"
-                className={cn(ACTION, "bg-primary text-primary-foreground hover:bg-primary/90")}
-                onClick={() => vote(compare ? "different" : "published")}
-              >
-                Yes
-              </button>
-              <button
-                type="button"
-                className={cn(ACTION, "border bg-background hover:bg-muted")}
-                onClick={() => vote(compare ? "match" : "pending")}
-              >
-                {compare ? "No" : "Not yet"}
-              </button>
-              {(compare || editing) && (
-                <button
-                  type="button"
-                  className={ACTION}
-                  onClick={() => (compare ? setSkippedRows(rows) : setEditing(false))}
-                >
-                  {compare ? "Skip" : "Cancel"}
-                </button>
-              )}
-            </>
+            </div>
           )}
-        </fieldset>
+        </div>
+        {alert}
+      </div>
+    );
+  }
+
+  const compare = mode === "compare";
+  return (
+    <div
+      className={cn(
+        "flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border px-3 py-2",
+        BOX[tone],
       )}
+    >
+      <div className="flex min-w-0 flex-1 basis-[180px] items-center gap-2.5">
+        <Icon aria-hidden className={cn("hidden size-4 shrink-0 sm:block", ICON[tone])} />
+        <div className="min-w-0">
+          <div aria-live="polite">
+            <p className="text-[13px] font-semibold leading-5">{title}</p>
+            <p className="text-xs text-muted-foreground">{detail}</p>
+          </div>
+          {alert}
+        </div>
+      </div>
+      <fieldset
+        disabled={save.isPending}
+        aria-label={title}
+        aria-busy={save.isPending}
+        className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5 disabled:opacity-60"
+      >
+        <button
+          type="button"
+          className={cn(ACTION, "bg-primary text-primary-foreground hover:bg-primary/90")}
+          onClick={() => vote(compare ? "match" : "published")}
+        >
+          {compare ? "It matches" : "Yes"}
+        </button>
+        <button
+          type="button"
+          className={cn(ACTION, "border bg-background hover:bg-muted")}
+          onClick={() => vote(compare ? "different" : "pending")}
+        >
+          {compare ? "It’s different" : "Not yet"}
+        </button>
+        {open && (
+          <button
+            type="button"
+            className={cn(ACTION, "text-muted-foreground hover:text-foreground")}
+            onClick={() => setOpen(null)}
+          >
+            Cancel
+          </button>
+        )}
+      </fieldset>
     </div>
   );
 }

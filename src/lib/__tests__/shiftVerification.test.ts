@@ -18,31 +18,38 @@ const ANSWERS: (VerificationAnswer | null)[] = [null, "pending", "published", "m
 const BOOLS = [true, false];
 
 describe("describeVerification", () => {
-  it("shows a question exactly when there are buttons to answer it, in every combination", () => {
+  it("asks only people on the shift, and only when unanswered or opened by them", () => {
     for (const state of STATES) for (const mine of ANSWERS) for (const eligible of BOOLS)
       for (const prompt of BOOLS) for (const compare of BOOLS) for (const published of [0, 1, 3])
-        for (const issues of [0, 1]) for (const editing of BOOLS) for (const skipped of BOOLS) {
-          const view = describeVerification(
-            { state, mine, eligible, prompt, compare, published, issues }, { editing, skipped },
-          );
-          expect(view.title.endsWith("?")).toBe(view.mode === "ask" || view.mode === "compare");
+        for (const issues of [0, 1]) for (const open of [null, "ask", "compare"] as const) {
+          const view = describeVerification({ state, mine, eligible, prompt, compare, published, issues }, open);
+          const card = view.mode === "ask" || view.mode === "compare";
+          expect(view.title.endsWith("?")).toBe(card);
           expect(view.mode === "read").toBe(!eligible);
+          if (mine && !open) expect(card).toBe(false);
         }
   });
 
-  it("tells someone off the shift who can report", () => {
-    const view = describeVerification({ ...base, eligible: false, published: 1 });
-    expect(view.title).toBe("Not yet confirmed on WhatsApp");
-    expect(view.detail).toBe("1 report of publication · Controllers on this shift can report it.");
+  it("tells everyone else how many people reported it", () => {
+    const line = (over: Partial<VerificationSummary>) =>
+      describeVerification({ ...base, eligible: false, ...over }).title;
+    expect(line({})).toBe("No one has confirmed it’s on WhatsApp yet");
+    expect(line({ published: 1 })).toBe("1 person said it’s published on WhatsApp");
+    expect(line({ published: 3, state: "published" })).toBe("3 people said it’s published on WhatsApp");
+    expect(line({ published: 3, state: "disputed", issues: 1 })).toBe("1 discrepancy reported · Check WhatsApp");
   });
 
-  it("walks from asking, to comparing, to managing the answer", () => {
-    expect(describeVerification(base).mode).toBe("ask");
-    const mine = { ...base, mine: "published" as const, published: 1 };
-    expect(describeVerification(mine).mode).toBe("compare");
-    expect(describeVerification(mine, { skipped: true }).mode).toBe("manage");
-    expect(describeVerification(mine, { editing: true }).mode).toBe("ask");
-    expect(describeVerification({ ...mine, mine: "match" }).title).toBe("You confirmed a match");
+  it("counts the viewer's own report as theirs", () => {
+    const line = (over: Partial<VerificationSummary>) => describeVerification({ ...base, ...over }).title;
+    expect(line({ mine: "published", published: 1 })).toBe("You said it’s published on WhatsApp");
+    expect(line({ mine: "published", published: 3 })).toBe("You and 2 others said it’s published on WhatsApp");
+    expect(line({ mine: "pending", published: 1 })).toBe("You said it’s not published yet · 1 person said it is");
+    expect(line({ mine: "match", published: 2 })).toBe("You confirmed it matches WhatsApp · 1 other report");
+  });
+
+  it("offers the comparison only after reporting publication", () => {
+    expect(describeVerification({ ...base, mine: "published", published: 1 }, "compare").mode).toBe("compare");
+    expect(describeVerification({ ...base, mine: "match", published: 1 }, "compare").mode).toBe("answered");
   });
 
   it("raises the tone for discrepancies", () => {
