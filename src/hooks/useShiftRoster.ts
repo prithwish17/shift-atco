@@ -125,6 +125,7 @@ export function useShiftRoster(isoDate: string) {
     // Roster edits land through a sync, not continuously, so a longer window
     // here is the single biggest saving on a shared free-tier project.
     staleTime: 5 * 60_000,
+    refetchOnWindowFocus: true,
     gcTime: 30 * 60_000,
     // Deliberately no placeholderData: showing the previous date's rows under a
     // newly-picked date is worse than a brief skeleton, and the view already

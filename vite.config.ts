@@ -1,11 +1,15 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react-swc";
 import path from "path";
+import { randomUUID } from "node:crypto";
 import { apiDevServer } from "./vite-plugins/api-dev-server";
+
+const buildId = randomUUID();
 
 // https://vitejs.dev/config/
 export default defineConfig(({ mode }) => ({
   define: {
+    __BUILD_ID__: JSON.stringify(buildId),
     __APP_VERSION__: JSON.stringify(process.env.npm_package_version || '0.0.0'),
   },
   optimizeDeps: {
@@ -89,7 +93,17 @@ export default defineConfig(({ mode }) => ({
   },
   // apiDevServer runs the `api/` functions on the dev server, which Vite
   // otherwise answers with index.html. Dev only — it drops out of the build.
-  plugins: [react(), apiDevServer()],
+  plugins: [
+    react(),
+    apiDevServer(),
+    {
+      name: "static-build-id",
+      apply: "build",
+      generateBundle() {
+        this.emitFile({ type: "asset", fileName: "version.json", source: JSON.stringify({ buildId }) });
+      },
+    },
+  ],
   resolve: {
     dedupe: ["react", "react-dom"],
     alias: {

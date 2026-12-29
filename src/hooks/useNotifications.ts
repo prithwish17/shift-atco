@@ -19,7 +19,7 @@ const NOTIFICATION_KEYS = {
   unread: (userId: string) => ["notifications", "unread", userId] as const,
 };
 
-export function useNotifications(limit = 50) {
+export function useNotifications(limit = 50, enabled = true) {
   const { user } = useAuth();
   return useQuery({
     queryKey: NOTIFICATION_KEYS.list(user?.id ?? ""),
@@ -33,7 +33,7 @@ export function useNotifications(limit = 50) {
       if (error) throw error;
       return (data || []) as unknown as Notification[];
     },
-    enabled: !!user?.id,
+    enabled: enabled && !!user?.id,
     staleTime: 30_000,
     refetchInterval: 60_000,
   });

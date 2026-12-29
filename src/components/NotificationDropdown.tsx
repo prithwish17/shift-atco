@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Bell,
@@ -187,7 +187,8 @@ function EmptyState() {
 /* ─── Main dropdown component ─── */
 export function NotificationDropdown() {
   const navigate = useNavigate();
-  const { data: notifications = [] } = useNotifications();
+  const [open, setOpen] = useState(false);
+  const { data: notifications = [], isLoading } = useNotifications(50, open);
   const { data: unreadCount = 0 } = useUnreadCount();
   const markAsRead = useMarkAsRead();
   const markAllRead = useMarkAllRead();
@@ -220,7 +221,7 @@ export function NotificationDropdown() {
   }, [notifications]);
 
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <button
           className="relative p-2 rounded-lg transition-colors hover:bg-slate-100 dark:hover:bg-slate-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
@@ -286,7 +287,9 @@ export function NotificationDropdown() {
 
         {/* ─── Notification list with native scroll ─── */}
         <div className="max-h-[420px] overflow-y-auto overscroll-contain bg-white dark:bg-slate-900">
-          {notifications.length === 0 ? (
+          {isLoading ? (
+            <p className="p-4 text-sm text-muted-foreground" role="status">Loading notifications…</p>
+          ) : notifications.length === 0 ? (
             <EmptyState />
           ) : (
             <div className="py-1">

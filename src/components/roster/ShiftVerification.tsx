@@ -61,8 +61,14 @@ export default function ShiftVerification({ date, shift, userId, rows }: Props) 
     queryKey: key,
     queryFn: () => request(),
     retry: 1,
-    staleTime: 0,
-    refetchInterval: (q) => (q.state.data ? 30_000 : false),
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
+    refetchInterval: ({ state: { data } }) => {
+      if (!data) return false;
+      if ("stale" in data || data.issues || data.state === "conflict") return 30_000;
+      if (!data.prompt) return 5 * 60_000;
+      return data.state === "verified" ? 2 * 60_000 : 30_000;
+    },
   });
   const save = useMutation({
     mutationFn: request,

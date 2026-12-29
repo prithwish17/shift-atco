@@ -1,16 +1,8 @@
-/* eslint-disable no-restricted-globals */
-
 // Service Worker for ATCORA PWA — caching, update lifecycle, and push notifications
 //
-// HOW UPDATES WORK:
-// 1. Vercel serves sw.js with Cache-Control: no-cache — browser always byte-checks.
-// 2. Any change to this file (including CACHE_VERSION bump from build) triggers
-//    the browser's "installing" → "waiting" lifecycle.
-// 3. The app (main.tsx) detects the waiting worker and sends SKIP_WAITING.
-// 4. This worker calls skipWaiting(), activates, purges old caches, claims clients.
-// 5. The app listens for controllerchange and reloads the page once.
-
-const CACHE_VERSION = 'atcora-v4';
+// React checks /version.json for deployments. Bump the cache namespace
+// only for changes to the offline strategy.
+const CACHE_VERSION = 'atcora-v5';
 const APP_SHELL = ['/', '/index.html'];
 
 // ──── Install: pre-cache app shell, skip waiting immediately if told to ────
@@ -23,14 +15,14 @@ self.addEventListener('install', (event) => {
   );
 });
 
-// ──── Activate: purge ALL old caches, claim clients ────
+// ──── Activate: purge old app caches, claim clients ────
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
       .then((keys) =>
         Promise.all(
-          keys.filter((k) => k !== CACHE_VERSION).map((k) => caches.delete(k))
+          keys.filter((k) => k.startsWith('atcora-') && k !== CACHE_VERSION).map((k) => caches.delete(k))
         )
       )
       .then(() => self.clients.claim())
@@ -50,7 +42,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
 
   // Skip non-GET, API calls, and Supabase traffic
-  if (request.method !== 'GET') return;
+  if (request.method !== 'GET' || url.origin !== self.location.origin || url.pathname === '/version.json') return;
   if (url.pathname.startsWith('/api/') || url.origin.includes('supabase')) return;
   // The guide video is streamed with range requests; caching it would store
   // megabytes and break seeking. Leave /demo/ files to the browser.
@@ -61,10 +53,12 @@ self.addEventListener('fetch', (event) => {
   // after every deploy.  Offline fallback serves the last cached copy.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
+      fetch(request, { cache: 'no-cache' })
         .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_VERSION).then((c) => c.put(request, clone));
+          if (res.ok && !res.redirected && res.headers.get('content-type')?.includes('text/html')) {
+            const clone = res.clone();
+            event.waitUntil(caches.open(CACHE_VERSION).then((c) => c.put('/index.html', clone)).catch(() => {}));
+          }
           return res;
         })
         .catch(() => caches.match('/index.html'))
@@ -79,8 +73,9 @@ self.addEventListener('fetch', (event) => {
         (cached) =>
           cached ||
           fetch(request).then((res) => {
+            if (res.status !== 200 || res.redirected || res.headers.get('content-type')?.includes('text/html')) return res;
             const clone = res.clone();
-            caches.open(CACHE_VERSION).then((c) => c.put(request, clone));
+            event.waitUntil(caches.open(CACHE_VERSION).then((c) => c.put(request, clone)).catch(() => {}));
             return res;
           })
       )
@@ -88,19 +83,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // ── Everything else → stale-while-revalidate ──
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetched = fetch(request)
-        .then((res) => {
-          const clone = res.clone();
-          caches.open(CACHE_VERSION).then((c) => c.put(request, clone));
-          return res;
-        })
-        .catch(() => cached);
-      return cached || fetched;
-    })
-  );
+  // Other static resources (icons, fonts, manifest): revalidate the resource's
+  // own key. Never let a redirected asset or SPA fallback replace the shell.
+  const refresh = fetch(request).then(async (res) => {
+    if (res.ok && res.status === 200 && !res.redirected && !res.headers.get('content-type')?.includes('text/html')) {
+      const clone = res.clone();
+      await caches.open(CACHE_VERSION).then((c) => c.put(request, clone)).catch(() => {});
+    }
+    return res;
+  });
+  event.waitUntil(refresh.catch(() => {}));
+  event.respondWith(caches.match(request).then((cached) => cached || refresh));
 });
 
 // ──── Push Notifications ────

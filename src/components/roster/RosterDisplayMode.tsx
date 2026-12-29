@@ -212,7 +212,10 @@ export default function RosterDisplayMode({
   }, []);
 
   useEffect(() => {
-    const timer = window.setInterval(onRefresh, REFRESH_MS);
+    // Hidden boards catch up through the roster query's stale-on-focus check.
+    const timer = window.setInterval(() => {
+      if (!document.hidden && navigator.onLine) onRefresh();
+    }, REFRESH_MS);
     return () => window.clearInterval(timer);
   }, [onRefresh]);
 

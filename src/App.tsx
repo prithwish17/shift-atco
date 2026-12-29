@@ -1,3 +1,4 @@
+import { startAppRefresh } from "./lib/appRefresh";
 import { Monitoring } from "./components/Monitoring";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { Toaster } from "@/components/ui/toaster";
@@ -122,6 +123,8 @@ const queryClient = new QueryClient({
     },
   },
 });
+
+if (import.meta.env.PROD) startAppRefresh(queryClient, __BUILD_ID__);
 
 function GenericDashboardSkeleton() {
   return (
