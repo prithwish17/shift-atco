@@ -689,7 +689,9 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
             })}
           </div>
 
-          {employeeVerification && !displayOpen && user && dateVisible && !visibilityLoading && !isError && dayForSelectedDate && (
+          {/* The verification RPC excludes hidden profiles, including admins previewing the employee portal. */}
+          {employeeVerification && !displayOpen && user && profile && !profile.is_hidden &&
+            dateVisible && !visibilityLoading && !isError && dayForSelectedDate && (
             <ShiftVerification key={user.id + selectedDate + selectedShift} date={selectedDate}
               shift={selectedShift} userId={user.id} rows={dayForSelectedDate.rows} />
           )}
