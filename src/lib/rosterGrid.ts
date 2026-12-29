@@ -512,15 +512,45 @@ function applyBandSpans(
   });
 }
 
+/** Words that make up unit and position names, so "UBN-A" is not read as a person. */
+const UNIT_WORDS = new Set(
+  [
+    ...SECTOR_CODES,
+    ...UNIT_ORDER,
+    ...POSITION_ORDER,
+    // Ratings and suffixes the sheet writes after a unit, misspelling included.
+    "RSR ACC PLR ADC ASR ALPHA APLHA",
+  ].flatMap((label) => label.match(/[A-Z]+/g) ?? []),
+);
+
+/**
+ * True for a cell that holds a unit or position ("UBN-A", "TWR", "UBS ALPHA")
+ * instead of somebody's name.  Every word has to be a unit word, so a name that
+ * merely starts like one is still a name; a lone initial is not enough.
+ */
+function isUnitName(text: string, rowLabels: Set<string>) {
+  const label = normalize(text);
+  if (rowLabels.has(label)) return true;
+  const words = label.match(/[A-Z]+/g) ?? [];
+  return (
+    words.some((word) => word.length > 1) &&
+    words.every((word) => UNIT_WORDS.has(word))
+  );
+}
+
 /**
  * Records, on every person, the other cells the same name occupies.
  *
  * The sheet encodes this with a green fill and an underline, which is learned by
  * folklore rather than written down anywhere.  Only the matrix is considered:
  * being on the SAR or LEAVE band alongside a duty is ordinary, whereas holding
- * two operational positions is the thing worth seeing.
+ * two operational positions is the thing worth seeing.  Cells naming a unit are
+ * skipped: the same code in two cells is not one person in two places.
  */
 function annotateCrossPostings(sections: GridSection[]) {
+  const rowLabels = new Set(
+    sections.flatMap((section) => section.rows.map((row) => normalize(row.label))),
+  );
   const byName = new Map<string, { person: RosterPerson; where: string }[]>();
 
   sections.forEach((section) => {
@@ -531,6 +561,7 @@ function annotateCrossPostings(sections: GridSection[]) {
         if (!column || column.group === "remark") return;
 
         cell.people.forEach((person) => {
+          if (isUnitName(person.name || person.raw, rowLabels)) return;
           const key = normalizeEmployeeMatchName(person.name || person.raw);
           if (!key) return;
           const entries = byName.get(key) || [];

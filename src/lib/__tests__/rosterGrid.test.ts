@@ -656,6 +656,40 @@ describe("buildRosterGrid", () => {
       expect(solo.alsoAt).toEqual([]);
     });
 
+    it.each(["UBN-A", "TWR", "UBS ALPHA", "UKW-A/UKN-A", "OCC-S", "SMC-N", "UBN-A (0130-0330)"])(
+      "does not tag the unit name %s when it is written in two cells",
+      (unitName) => {
+        const model = buildRosterGrid(
+          [
+            row({ unit: "UBS", position: "ACC ALPHA", employee_name: unitName }),
+            row({ unit: "CLD", position: "Duty", employee_name: unitName }),
+          ],
+          DATE,
+          "M",
+          "Morning",
+        );
+
+        const people = model.sections.flatMap((s) => s.rows.flatMap((r) => r.cells.flatMap((c) => c.people)));
+        expect(people).toHaveLength(2);
+        expect(people.every((person) => person.alsoAt.length === 0)).toBe(true);
+      },
+    );
+
+    it("still tags a name that only starts like a unit", () => {
+      const model = buildRosterGrid(
+        [
+          row({ unit: "UBS", position: "ACC ALPHA", employee_name: "UKESH RAJ" }),
+          row({ unit: "CLD", position: "Duty", employee_name: "UKESH RAJ" }),
+        ],
+        DATE,
+        "M",
+        "Morning",
+      );
+
+      const people = model.sections.flatMap((s) => s.rows.flatMap((r) => r.cells.flatMap((c) => c.people)));
+      expect(people.map((person) => person.alsoAt.length)).toEqual([1, 1]);
+    });
+
     it("does not treat a second name in the same cell as a cross-posting", () => {
       const model = buildRosterGrid(
         [
