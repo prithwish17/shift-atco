@@ -38,6 +38,7 @@ import { onClockCorrection, serverNow } from "@/lib/serverClock";
 import { FIRST_HALF_LAST_DAY, useRosterVisibility } from "@/hooks/useRosterPublication";
 import { useShiftRoster } from "@/hooks/useShiftRoster";
 import { useUserProfile } from "@/hooks/useUsers";
+import { isVerificationOpen } from "@/lib/shiftVerification";
 import { buildRosterGrid, countMatches, type RosterGridModel } from "@/lib/rosterGrid";
 import {
   filterShiftRosterDay,
@@ -691,9 +692,10 @@ export default function ShiftRosterView({ actions, description, hideHeaderTitle,
 
           {/* The verification RPC excludes hidden profiles, including admins previewing the employee portal. */}
           {employeeVerification && !displayOpen && user && profile && !profile.is_hidden &&
-            dateVisible && !visibilityLoading && !isError && dayForSelectedDate && (
+            dateVisible && !visibilityLoading && !isError && dayForSelectedDate &&
+            isVerificationOpen(selectedDate, selectedShift, now) && (
             <ShiftVerification key={user.id + selectedDate + selectedShift} date={selectedDate}
-              shift={selectedShift} userId={user.id} rows={dayForSelectedDate.rows} />
+              shift={selectedShift} userId={user.id} rows={dayForSelectedDate.sourceRows} />
           )}
 
           {/* Search and view — the least used, so last and quietest */}

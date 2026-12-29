@@ -114,6 +114,12 @@ async function fetchScheduleRowsForDate(isoDate: string, queryClient: QueryClien
  */
 export interface ShiftRosterResult extends ShiftRosterDay {
   rows: RosterEntry[];
+  /**
+   * The same rows as stored, before `applyAlphaRemarks` relabels any of them.
+   * Shift verification compares these with the database, so a display rewrite
+   * here would read as "the roster changed".
+   */
+  sourceRows: RosterEntry[];
 }
 
 export function useShiftRoster(isoDate: string) {
@@ -134,11 +140,10 @@ export function useShiftRoster(isoDate: string) {
       // Both views keep every controller in the sheet's own cell (`unit`); the
       // Alpha controller's remark sector rides along as `remark_unit`, and the
       // remark is drawn on its own row.
-      const rosterRows = applyAlphaRemarks(
-        dropOffTeamRosterRows(await fetchRosterRowsForDate(isoDate), isoDate),
-      );
+      const sourceRows = dropOffTeamRosterRows(await fetchRosterRowsForDate(isoDate), isoDate);
+      const rosterRows = applyAlphaRemarks(sourceRows);
       const fromRosters = buildShiftRosterFromRosters(rosterRows, isoDate);
-      if (fromRosters.totalMembers > 0) return { ...fromRosters, rows: rosterRows };
+      if (fromRosters.totalMembers > 0) return { ...fromRosters, rows: rosterRows, sourceRows };
 
       // Nothing published for this date — derive the day from duty codes so
       // the view still answers "who is on this shift".  The grid needs the
@@ -149,7 +154,7 @@ export function useShiftRoster(isoDate: string) {
       // Preserve the empty-but-valid shape (with rotation teams) when neither
       // source has rows, so the header still shows the teams on duty.
       const day = fromSchedules.totalMembers > 0 ? fromSchedules : fromRosters;
-      return { ...day, rows: [] };
+      return { ...day, rows: [], sourceRows: [] };
     },
   });
 }
