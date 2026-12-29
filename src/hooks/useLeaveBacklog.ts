@@ -445,7 +445,47 @@ export interface SheetPushResult {
     manualRemovals?: SheetManualRemoval[];
     /** Employees with app changes the sheet has not been sent. */
     pendingCount?: number;
+    /** Values sent that are not on the sheet afterwards, in words. */
+    notWritten?: string[];
+    /** An automatic push, on a deployment where they are switched off. */
+    disabled?: boolean;
     note?: string;
+}
+
+interface SheetPushInput {
+    dryRun?: boolean;
+    /** Only employees with app changes queued for the sheet. */
+    pendingOnly?: boolean;
+    expectedHash?: string;
+    empIds?: string[];
+    /** Write what the app recorded for `empIds` now, without a preview. */
+    auto?: boolean;
+}
+
+export async function sendLeaveToSheet(input: SheetPushInput): Promise<SheetPushResult> {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.access_token) throw new Error('Not signed in');
+
+    const res = await fetch(`${getFunctionsProxyBaseUrl()}/api/leave/sheet-push`, {
+        method: 'POST',
+        headers: {
+            Authorization: `Bearer ${session.access_token}`,
+            'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+            dryRun: input.dryRun !== false,
+            pendingOnly: input.pendingOnly ?? false,
+            expectedHash: input.expectedHash,
+            empIds: input.empIds,
+            auto: input.auto,
+        }),
+    });
+
+    const payload = await res.json().catch(() => null);
+    if (!res.ok || !payload || payload.error) {
+        throw new Error(payload?.error || `Push failed (${res.status})`);
+    }
+    return payload as SheetPushResult;
 }
 
 /**
@@ -462,36 +502,7 @@ export interface SheetPushResult {
 export function usePushLeaveToSheet() {
     const qc = useQueryClient();
     return useMutation({
-        mutationFn: async (input: {
-            dryRun?: boolean;
-            /** Only employees with app changes queued for the sheet. */
-            pendingOnly?: boolean;
-            expectedHash?: string;
-            empIds?: string[];
-        }): Promise<SheetPushResult> => {
-            const { data: { session } } = await supabase.auth.getSession();
-            if (!session?.access_token) throw new Error('Not signed in');
-
-            const res = await fetch(`${getFunctionsProxyBaseUrl()}/api/leave/sheet-push`, {
-                method: 'POST',
-                headers: {
-                    Authorization: `Bearer ${session.access_token}`,
-                    'Content-Type': 'application/json',
-                },
-                body: JSON.stringify({
-                    dryRun: input.dryRun !== false,
-                    pendingOnly: input.pendingOnly ?? false,
-                    expectedHash: input.expectedHash,
-                    empIds: input.empIds,
-                }),
-            });
-
-            const payload = await res.json().catch(() => ({}));
-            if (!res.ok || payload?.error) {
-                throw new Error(payload?.error || `Push failed (${res.status})`);
-            }
-            return payload as SheetPushResult;
-        },
+        mutationFn: (input: Omit<SheetPushInput, 'auto'>) => sendLeaveToSheet(input),
         onSuccess: (result) => {
             if (!result.dryRun) qc.invalidateQueries({ queryKey: ['leave-sheet-push-queue'] });
         },

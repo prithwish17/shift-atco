@@ -78,6 +78,10 @@
       "destination": "/api/leave/[...route]?route=sheet-push"
     },
     {
+      "source": "/api/leave/(.*)",
+      "destination": "/api/leave/[...route]?route=$1"
+    },
+    {
       "source": "/api/upload/leave-document",
       "destination": "/api/storage/[...route]?route=leave-document"
     },

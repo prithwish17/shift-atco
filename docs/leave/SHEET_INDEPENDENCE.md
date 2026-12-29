@@ -223,6 +223,27 @@ use it (R4).
 stays available to `scripts/leave-sheet-push.ts` for a deliberate, supervised
 rebuild.
 
+### Automatic send after a backlog entry
+
+With `LEAVE_SHEET_AUTO_PUSH=true`, saving a backlog entry sends that employee to
+the sheet at once (`useAutoSheetPush` → `{ auto: true, empIds }`). It is off by
+default, so a deploy never starts unattended writes to whichever workbook the
+other variables point at.
+
+There is no preview, so it is narrower than the dialog:
+
+- only the named employees, and only rows the app itself recorded (`isAppAuthored`);
+- a cancellation is never acknowledged, so that employee stays queued;
+- anything not written (conflict, no free column, name mismatch) is shown on the
+  page and keeps the employee queued;
+- if the sheet cannot be reached, the entry is still saved in the register. It is
+  sent with the next entry or from the dialog.
+
+**RH backlog.** The register row is keyed by the day taken. The supervisor picks
+the holiday it was declared against, which is stored in
+`leave_requests.actual_rh_date` and read from there when sending. Without it the
+row is reported, never put in the holiday column.
+
 ### Preview is what gets written
 
 The dry run returns a SHA-256 fingerprint of the payload. The write must send it
@@ -344,15 +365,19 @@ These were found while mapping the flows.
      NH rows, so those would come only from app approvals.
    - Re-keying (§4) makes CL safe under either shape.
    - Check with `SELECT source_event_type, leave_category, count(*) FROM employee_leave_records WHERE source = 'google_sheets' GROUP BY 1, 2;`
-3. **Sheet half days.** The feed never reads the `1/2 CL` columns, so half days
-   typed only into the sheet are invisible to the app. Adding them to the read
-   feed as `halfCasualLeave` needs a category decision, because the sheet does
-   not say which half.
+3. **Sheet half days.** The feed sends the `1/2 CL` columns as plain
+   `CASUAL_LEAVE`, so the register counts each as a full day (54 on 29 Dec 2026).
+   - `fetch-leave-data` now accepts `type: "HALF_CASUAL_LEAVE"` (or
+     `halfDay: true`) and files it as `CL_1ST`; both halves count ½. **The
+     read-feed Apps Script still has to be changed to send it.** It is not in
+     this repo.
+   - Until then `Code.gs` refuses to add a date as a full CL when it is already
+     in a `1/2 CL` column, and a half day the app recorded is matched to its own
+     row when the sheet sends it back (`halfDay.ts`).
 4. **`comp_off_ledger`** holds CH credits the COMP_OFF allocator never reads.
    Fold it into the register or drop it.
-5. **Automatic push.** The queue makes an unattended worker straightforward. It
-   is deliberately not enabled: writes to a clerk-maintained workbook stay
-   preview-then-commit.
+5. **Automatic push** covers backlog entries only (§6). Approvals and
+   cancellations are still sent from the dialog.
 6. **UI check.** The Backlog dialog changes and the Admin lifecycle panel are
    type-checked and built but have not been exercised against a live backend.
 

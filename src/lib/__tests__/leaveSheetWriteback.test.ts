@@ -349,6 +349,23 @@ describe("leave sheet write-back", () => {
       expect(at(5, COL.ch)).toBe("");
     });
 
+    it("never records one day as both a full and a half CL", () => {
+      f.rows[3][COL.halfCl[0]] = f.date("2026-04-08");
+      f.rows[4][COL.cl[0]] = f.date("2026-04-08");
+
+      const res = write({ employees: [
+        { employee: { empId: "10000001" }, casualLeave: ["2026-04-08", "2026-04-09"] },
+        { employee: { empId: "10000002" }, halfCasualLeave: ["2026-04-08", "2026-04-09"] },
+      ] });
+
+      expect(at(4, COL.cl[0])).toBe("2026-04-09");
+      expect(at(4, COL.cl[0] + 1)).toBe("");
+      expect(at(5, COL.halfCl[0])).toBe("2026-04-09");
+      expect(res.cellsChanged).toBe(2);
+      expect(res.results[0].warnings.join()).toMatch(/already in R4 as a half-day CL. Not added again/);
+      expect(res.results[1].warnings.join()).toMatch(/already in F5 as a full-day CL. Not added again/);
+    });
+
     it("fills generic OPE columns in order and reserved ones only by name", () => {
       write({ employees: [{
         employee: { empId: "10000001" },
@@ -467,6 +484,20 @@ describe("leave sheet write-back", () => {
       expect(res.results[0].warnings.join(" ")).toMatch(/AB4 holds a formula/);
       expect(at(4, COL.ch)).toBe("N");
       expect(f.formulas[3][COL.ch + 1]).toBe("=1");
+    });
+
+    it("says nothing about a formula that already shows the value sent", () => {
+      f.rows[3][COL.ch] = "N";
+      f.formulas[3][COL.ch] = "=1";
+
+      const res = write({ employees: [{
+        employee: { empId: "10000001" },
+        closedHolidays: [{ date: "2026-01-23", dutyPerformed: "N", leaveApplied: "2026-03-01" }],
+      }] });
+
+      expect(res.results[0].warnings).toEqual([]);
+      expect(at(4, COL.ch + 1)).toBe("2026-03-01");
+      expect(f.formulas[3][COL.ch]).toBe("=1");
     });
 
     it("puts formulas back as formulas after a block write", () => {

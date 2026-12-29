@@ -19,7 +19,7 @@
 
 /** Columns both callers must select for the mapping below to work. */
 export const LEAVE_RECORD_COLUMNS =
-    "emp_id,employee_name,leave_category,source_event_type,event_kind,leave_date,leave_used_on,duty_code,metadata,raw_event";
+    "emp_id,employee_name,leave_category,source_event_type,event_kind,leave_date,leave_used_on,duty_code,metadata,raw_event,source";
 
 export interface LeaveRecordRow {
     emp_id: string;
@@ -32,6 +32,7 @@ export interface LeaveRecordRow {
     duty_code?: string | null;
     metadata?: Record<string, unknown> | string | null;
     raw_event?: Record<string, unknown> | string | null;
+    source?: string | null;
 }
 
 export interface SheetSlotEntry {
@@ -114,6 +115,47 @@ export function normaliseEmpId(value: unknown): string {
 }
 
 /**
+ * The reserved OPE column a duty was read from ("ELECTION", "ELECTION2"), or "".
+ *
+ * The feed puts the column's label in `date` and the duty date in `shift`.
+ * Generic columns are all labelled "OPE" and are filled in order, so naming one
+ * says nothing. Losing a reserved label would file the duty a second time under
+ * a generic column.
+ */
+function reservedOpeSlot(rawEvent: Record<string, unknown>): string {
+    const label = str(rawEvent.slot) || str(rawEvent.date);
+    if (!/^[a-z][a-z ]*\d*$/i.test(label) || /^ope$/i.test(label)) return "";
+    return label;
+}
+
+/**
+ * Whether the app itself recorded something on this row: a backlog entry, an
+ * approval, or a comp-off allocated against a duty the sheet already lists.
+ */
+export function isAppAuthored(row: LeaveRecordRow): boolean {
+    const meta = asObject(row.metadata);
+    return row.source === "webapp" || !!meta.leave_request_id || !!meta.register_link_request_id;
+}
+
+/** The leave request behind an RH row that does not say which holiday it was for. */
+export function rhRequestToResolve(row: LeaveRecordRow): string {
+    if (row.leave_category !== "RH") return "";
+    const meta = asObject(row.metadata);
+    return meta.rh_date ? "" : str(meta.leave_request_id);
+}
+
+/**
+ * Backlog clearing keys an RH by the day taken; the sheet keys it by the
+ * holiday it was declared against, which only the request records.
+ */
+export function withRhDate(row: LeaveRecordRow, rhDate: string): LeaveRecordRow {
+    return {
+        ...row,
+        metadata: { ...asObject(row.metadata), rh_date: rhDate, leave_applied: str(row.leave_date) },
+    };
+}
+
+/**
  * Group register rows into per-employee sheet sections for one workbook year.
  *
  * The one thing that is easy to get backwards: for comp-off categories
@@ -126,8 +168,14 @@ export function buildSheetPayload(
 ): BuildSheetPayloadResult {
     const byEmp = new Map<string, SheetEmployeePayload>();
     const skipped = new Map<string, number>();
-    const inYear = (date?: string | null) => !!date && yearOf(date) === options.year;
     const skip = (label: string) => skipped.set(label, (skipped.get(label) ?? 0) + 1);
+    /** Another year's leave has no column on this workbook: say so, don't drop it. */
+    const inYear = (category: string, date: string) => {
+        if (!date) return false;
+        if (yearOf(date) === options.year) return true;
+        skip(`${category} (${yearOf(date)})`);
+        return false;
+    };
 
     const bucket = (row: LeaveRecordRow): SheetEmployeePayload => {
         const key = String(row.emp_id);
@@ -159,20 +207,26 @@ export function buildSheetPayload(
 
         switch (row.leave_category) {
             case "CL":
-                if (inYear(dutyDate)) entry.casualLeave.push(dutyDate);
+                if (inYear("CL", dutyDate)) entry.casualLeave.push(dutyDate);
                 break;
 
             case "CL_1ST":
             case "CL_2ND":
-                if (inYear(dutyDate)) (entry.halfCasualLeave ??= []).push(dutyDate);
+                if (inYear(row.leave_category, dutyDate)) (entry.halfCasualLeave ??= []).push(dutyDate);
                 break;
 
             case "RH": {
                 // Keyed by the holiday it was declared against. Older backfilled
                 // rows carry the day taken in leave_date and the holiday in
                 // metadata.rh_date.
+                if (!str(meta.rh_date) && meta.backfill_record) {
+                    // Only the day taken is known. Putting that in the holiday
+                    // column would look right and be wrong.
+                    skip("RH (holiday not recorded)");
+                    break;
+                }
                 const rhDate = str(meta.rh_date) || dutyDate;
-                if (inYear(rhDate)) {
+                if (inYear("RH", rhDate)) {
                     entry.restrictedHolidays.push({
                         date: rhDate,
                         ...present("leaveApplied", usedOn || str(meta.leave_applied)),
@@ -182,7 +236,7 @@ export function buildSheetPayload(
             }
 
             case "NH":
-                if (inYear(dutyDate)) entry.nationalHolidays.push(dutyDate);
+                if (inYear("NH", dutyDate)) entry.nationalHolidays.push(dutyDate);
                 break;
 
             // Duty performed on a closed holiday. This year's holidays have their
@@ -248,6 +302,7 @@ export function buildSheetPayload(
                     entry.opeDuty.push({
                         opeDutyDate: opeDate,
                         ...present("leaveApplied", usedOn),
+                        ...present("slot", reservedOpeSlot(rawEvent)),
                     });
                 }
                 break;

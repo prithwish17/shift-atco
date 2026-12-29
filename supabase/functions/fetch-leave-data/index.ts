@@ -1,4 +1,5 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { alignHalfDays, DEFAULT_HALF_CATEGORY, isHalfDayEvent, type AppHalfDay } from "./halfDay.ts";
 
 const corsHeaders = {
     "Access-Control-Allow-Origin": Deno.env.get("ALLOWED_ORIGIN") || "*",
@@ -484,9 +485,11 @@ Deno.serve(async (req) => {
 
             switch (type) {
                 case "CASUAL_LEAVE":
+                case "HALF_CASUAL_LEAVE":
+                case "HALF_DAY_CASUAL_LEAVE":
                     return eventDate
                         ? [createLeaveRow(base, {
-                            leaveCategory: "CL",
+                            leaveCategory: isHalfDayEvent(rawEvent) ? DEFAULT_HALF_CATEGORY : "CL",
                             sourceEventType: type,
                             eventKind: "leave",
                             leaveDate: eventDate,
@@ -595,6 +598,21 @@ Deno.serve(async (req) => {
                     rows.push(createLeaveRow(rowBase, {
                         leaveCategory: "CL",
                         sourceEventType: "CL",
+                        eventKind: "leave",
+                        leaveDate: d,
+                        rawDateValue: typeof dateStr === "string" ? dateStr : null,
+                    }));
+                }
+            }
+
+            // 1b. Half-day Casual Leave — array of date strings
+            if (Array.isArray(emp.halfCasualLeave)) {
+                for (const dateStr of emp.halfCasualLeave) {
+                    const d = toDate(dateStr);
+                    if (!d) continue;
+                    rows.push(createLeaveRow(rowBase, {
+                        leaveCategory: DEFAULT_HALF_CATEGORY,
+                        sourceEventType: DEFAULT_HALF_CATEGORY,
                         eventKind: "leave",
                         leaveDate: d,
                         rawDateValue: typeof dateStr === "string" ? dateStr : null,
@@ -728,10 +746,26 @@ Deno.serve(async (req) => {
 
         console.log(`Parsed ${rows.length} leave records from ${employees.length} employees`);
 
+        // Half days the app recorded. The sheet's copy of one comes back as a
+        // plain CL and must land on the same row, not beside it.
+        const appHalfDays: AppHalfDay[] = [];
+        for (let from = 0; ; from += 1000) {
+            const { data: page, error: halfError } = await adminClient
+                .from("employee_leave_records")
+                .select("emp_id, leave_category, source_event_type, leave_date, duty_code")
+                .in("leave_category", ["CL_1ST", "CL_2ND"])
+                .eq("source", "webapp")
+                .order("id")
+                .range(from, from + 999);
+            if (halfError) throw new Error(`Reading the app's half days failed: ${halfError.message}`);
+            appHalfDays.push(...((page ?? []) as AppHalfDay[]));
+            if (!page || page.length < 1000) break;
+        }
+
         // Two-pass deduplication:
         // Pass 1: deduplicate by canonical comp-off key (merges semantically identical comp-off rows)
         const canonicalMap = new Map<string, LeaveRow>();
-        for (const row of rows) {
+        for (const row of alignHalfDays(rows, appHalfDays)) {
             const canonKey = getCanonicalCompOffKey(row);
             if (canonKey) {
                 canonicalMap.set(canonKey, row);

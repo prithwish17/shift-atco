@@ -721,10 +721,10 @@ function flush_(sheet, minRow, firstCol, width, values, formulas, formats, chang
 
 function applyEmployee_(ctx, item, mode) {
   var cl = firstArray_(item, ["casualLeave", "cl", "casual_leave"]);
-  if (cl) writeDateList_(ctx, ctx.layout.cl, cl, "casualLeave", mode);
+  if (cl) writeDateList_(ctx, ctx.layout.cl, cl, "casualLeave", mode, ctx.layout.halfCl);
 
   var halfCl = firstArray_(item, ["halfCasualLeave", "halfCl", "half_casual_leave", "halfDayCasualLeave"]);
-  if (halfCl) writeDateList_(ctx, ctx.layout.halfCl, halfCl, "halfCasualLeave", mode);
+  if (halfCl) writeDateList_(ctx, ctx.layout.halfCl, halfCl, "halfCasualLeave", mode, ctx.layout.cl);
 
   var rh = firstArray_(item, ["restrictedHolidays", "rh", "restricted_holidays"]);
   if (rh) writeRestrictedHolidays_(ctx, rh, mode);
@@ -752,8 +752,13 @@ function applyEmployee_(ctx, item, mode) {
  * Values are not required to be dates. Thirty rows carry "NA" in the CL columns
  * and a few hold half-written entries like "6 Apr"; a writer that rejected
  * those could not reproduce the sheet it had just read.
+ *
+ * `otherCols` is the other CL list. One day is either a full CL or a half, so a
+ * date already in the other list is never added to this one as well: the read
+ * feed reports half days as plain CLs, and adding them would charge the
+ * employee a day and a half.
  */
-function writeDateList_(ctx, cols, incoming, section, mode) {
+function writeDateList_(ctx, cols, incoming, section, mode, otherCols) {
   var values = [];
   for (var i = 0; i < incoming.length; i++) {
     var v = cellValue_(dateField_(incoming[i], ["date", "leaveDate", "leave_date"]));
@@ -781,6 +786,13 @@ function writeDateList_(ctx, cols, incoming, section, mode) {
   for (var j = 0; j < values.length; j++) {
     var at = findColWithValue_(ctx, cols, values[j], used);
     if (at >= 0) { used[at] = true; continue; }      // already recorded
+
+    var other = values[j] instanceof Date && otherCols ? findColWithValue_(ctx, otherCols, values[j]) : -1;
+    if (other >= 0) {
+      ctx.warnings.push(section + ": " + display_(values[j]) + " is already in " + a1_(other) + ctx.row +
+                        " as a " + (section === "casualLeave" ? "half" : "full") + "-day CL. Not added again.");
+      continue;
+    }
 
     var free = firstFreeCol_(ctx, cols);
     if (free < 0) {
@@ -1055,13 +1067,13 @@ function setCell_(ctx, col, value, section) {
   }
 
   var idx = col - ctx.firstCol;
+  var current = ctx.values[ctx.rowIdx][idx];
+  if (sameCell_(current, value)) return;      // includes a formula already showing it
+
   if (ctx.formulas[ctx.rowIdx][idx] !== "") {
     ctx.warnings.push(section + ": " + a1_(col) + ctx.row + " holds a formula — left alone.");
     return;
   }
-
-  var current = ctx.values[ctx.rowIdx][idx];
-  if (sameCell_(current, value)) return;
 
   // Merge is additive. A blank from the payload means "the app has nothing
   // here", never "clear it"; and a cell that already says something else is

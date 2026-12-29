@@ -9,7 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { buildSheetPayload, normaliseEmpId, type LeaveRecordRow } from "../../../lib/leaveSheetPayload";
+import { buildSheetPayload, isAppAuthored, normaliseEmpId, rhRequestToResolve, withRhDate, type LeaveRecordRow } from "../../../lib/leaveSheetPayload";
 
 const base = { emp_id: "10014941", employee_name: "SUMAN CHANDRA HALDER" };
 const build = (rows: Partial<LeaveRecordRow>[], year = 2026) =>
@@ -224,6 +224,53 @@ describe("buildSheetPayload", () => {
     it("skips rows with no emp_id rather than inventing an employee", () => {
         const { employees } = build([{ emp_id: "", leave_category: "CL", leave_date: "2026-03-02" }]);
         expect(employees).toEqual([]);
+    });
+});
+
+describe("reserved OPE columns", () => {
+    const ope = (date: string) => build([
+        { leave_category: "OPE", leave_date: "2026-04-29", raw_event: { type: "OPE_DUTY", date, shift: "2026-04-29" } },
+    ]).employees[0].opeDuty[0];
+
+    it("names the election column the duty was read from", () => {
+        expect(ope("ELECTION")).toEqual({ opeDutyDate: "2026-04-29", slot: "ELECTION" });
+        expect(ope("ELECTION2").slot).toBe("ELECTION2");
+    });
+
+    it("leaves generic and dated entries to be placed in order", () => {
+        for (const label of ["OPE", "ope ", "", "2026-04-29", "29-Apr-2026"]) {
+            expect(ope(label)).not.toHaveProperty("slot");
+        }
+    });
+});
+
+describe("what the app recorded itself", () => {
+    it("tells app rows, allocations and links from plain sheet rows", () => {
+        expect(isAppAuthored({ emp_id: "1", source: "webapp" })).toBe(true);
+        expect(isAppAuthored({ emp_id: "1", source: "google_sheets", metadata: { leave_request_id: "a" } })).toBe(true);
+        expect(isAppAuthored({ emp_id: "1", source: "google_sheets", metadata: { register_link_request_id: "a" } })).toBe(true);
+        expect(isAppAuthored({ emp_id: "1", source: "google_sheets", metadata: {} })).toBe(false);
+    });
+
+    it("never files a backfilled RH under the day taken", () => {
+        const row = {
+            ...base, leave_category: "RH", leave_date: "2026-03-10",
+            metadata: { backfill_record: true, leave_request_id: "req-1" },
+        };
+        const unresolved = build([row]);
+        expect(unresolved.employees[0].restrictedHolidays).toEqual([]);
+        expect(unresolved.skipped).toEqual([{ category: "RH (holiday not recorded)", count: 1 }]);
+
+        expect(rhRequestToResolve(row)).toBe("req-1");
+        const resolved = withRhDate(row, "2026-03-03");
+        expect(rhRequestToResolve(resolved)).toBe("");
+        expect(build([resolved]).employees[0].restrictedHolidays)
+            .toEqual([{ date: "2026-03-03", leaveApplied: "2026-03-10" }]);
+    });
+
+    it("reports leave from another year instead of dropping it silently", () => {
+        expect(build([{ leave_category: "CL", leave_date: "2025-12-30" }]).skipped)
+            .toEqual([{ category: "CL (2025)", count: 1 }]);
     });
 });
 

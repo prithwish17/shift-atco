@@ -6,8 +6,11 @@ import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { authenticateRequest, handleCorsPreflight, setCorsHeaders } from "../apiAuth.js";
 import {
     buildSheetPayload,
+    isAppAuthored,
     LEAVE_RECORD_COLUMNS,
     normaliseEmpId,
+    rhRequestToResolve,
+    withRhDate,
     type LeaveRecordRow,
     type SheetEmployeePayload,
 } from "../leaveSheetPayload.js";
@@ -27,6 +30,9 @@ import {
  *   - What was previewed is what is written. The dry run returns a fingerprint
  *     of the payload; a commit must present it, and is refused if the register
  *     has changed since.
+ *     The one exception is `auto`, sent right after a backlog entry is saved:
+ *     there is no preview, so it is limited to the named employees and to rows
+ *     the app itself recorded, and it never acknowledges a manual removal.
  *   - The live workbook only. The year comes from the active leave sheet
  *     source; a closed sheet is never written to.
  *   - Recorded. Every commit, including a failed one, lands in
@@ -36,8 +42,12 @@ import {
  *   LEAVE_SHEET_WEBAPP_URL   the Apps Script /exec URL of the live workbook
  *   LEAVE_SHEET_TOKEN        its ACCESS_TOKEN
  *   LEAVE_SHEET_TAB          optional tab name (defaults to LEAVE_DATA)
+ *   LEAVE_SHEET_AUTO_PUSH    "true" lets a saved backlog entry write to the
+ *                            sheet at once. Off by default, so deploying this
+ *                            never starts unattended writes to the workbook the
+ *                            two variables above happen to point at.
  *
- * POST body: { dryRun?, year?, empIds?, pendingOnly?, expectedHash? }
+ * POST body: { dryRun?, year?, empIds?, pendingOnly?, expectedHash?, auto? }
  * `dryRun` defaults to TRUE — writing takes an explicit `dryRun: false`.
  */
 
@@ -55,6 +65,9 @@ type WriterResult = {
 
 const EMP_FILTER_CHUNK = 200;
 
+/** Writer warnings that mean a value the app sent is not on the sheet. */
+const NOT_WRITTEN = /no free|no column|columns are taken|left alone|not added again|refused to write|skipped/i;
+
 export async function handler(req: VercelRequest, res: VercelResponse) {
     if (handleCorsPreflight(req, res, "POST, OPTIONS")) return;
 
@@ -67,6 +80,15 @@ export async function handler(req: VercelRequest, res: VercelResponse) {
 
     const user = await authenticateRequest(req, res);
     if (!user) return;
+
+    const body = (req.body ?? {}) as Json;
+    const auto = body.auto === true;
+    if (auto && process.env.LEAVE_SHEET_AUTO_PUSH !== "true") {
+        return reply(200, { ok: true, auto: true, disabled: true });
+    }
+    if (auto && !(Array.isArray(body.empIds) && body.empIds.some((id) => String(id).trim()))) {
+        return reply(400, { error: "An automatic push must name the employees it is for." });
+    }
 
     const webappUrl = process.env.LEAVE_SHEET_WEBAPP_URL;
     const token = process.env.LEAVE_SHEET_TOKEN;
@@ -90,8 +112,7 @@ export async function handler(req: VercelRequest, res: VercelResponse) {
     if (roleError) return reply(500, { error: `Could not verify role: ${roleError.message}` });
     if (!roles?.length) return reply(403, { error: "Only an approved supervisor or admin may push to the sheet" });
 
-    const body = (req.body ?? {}) as Json;
-    const dryRun = body.dryRun !== false;
+    const dryRun = !auto && body.dryRun !== false;
 
     if (body.mode !== undefined && body.mode !== "merge") {
         return reply(400, {
@@ -155,7 +176,8 @@ export async function handler(req: VercelRequest, res: VercelResponse) {
             }
         }
 
-        const rows = await readRegister(supabase, rawFilter);
+        const register = await readRegister(supabase, rawFilter);
+        const rows = await resolveRhDates(supabase, auto ? register.filter(isAppAuthored) : register);
         const built = buildSheetPayload(rows, { year });
         const employees = empFilter
             ? built.employees.filter((e) => empFilter!.has(e.employee.empId))
@@ -195,7 +217,7 @@ export async function handler(req: VercelRequest, res: VercelResponse) {
         };
 
         // What was previewed is what gets written.
-        if (!dryRun && body.expectedHash !== payloadHash) {
+        if (!dryRun && !auto && body.expectedHash !== payloadHash) {
             return reply(409, {
                 error: "The leave register has changed since this preview. Preview again before writing.",
                 ...context,
@@ -207,7 +229,7 @@ export async function handler(req: VercelRequest, res: VercelResponse) {
         if (!employees.length) {
             // Nothing to write. A commit here acknowledges the manual removals the
             // preview listed, which is the only way those entries leave the queue.
-            if (!dryRun && manualRemovals.length) {
+            if (!dryRun && !auto && manualRemovals.length) {
                 await logPush(supabase, {
                     user, source: source.source_key, sheet, year, employees, payloadHash,
                     result: { acknowledgedRemovals: manualRemovals }, error: null,
@@ -219,7 +241,8 @@ export async function handler(req: VercelRequest, res: VercelResponse) {
                 employees: { received: 0, matched: 0, changed: 0, unmatched: 0 },
                 results: [], unmatched: [],
                 ...context,
-                note: !dryRun && manualRemovals.length
+                notWritten: [],
+                note: !dryRun && !auto && manualRemovals.length
                     ? "Removals acknowledged — nothing else to send."
                     : "No register rows matched — nothing to send.",
             });
@@ -250,12 +273,15 @@ export async function handler(req: VercelRequest, res: VercelResponse) {
                 user, source: source.source_key, sheet, year, employees, payloadHash,
                 result: { ...result, manualRemovals }, error: null,
             });
-            await settleQueue(supabase, result, rawIdsByEmpNo, pushStartedAt);
+            // Nobody has seen an automatic push's removals, so those employees
+            // stay queued for the dialog to list them.
+            const keep = new Set(auto ? manualRemovals.map((r) => String(r.empId)) : []);
+            await settleQueue(supabase, result, rawIdsByEmpNo, pushStartedAt, keep);
             // Their removals were in the preview just written.
-            await clearQueue(supabase, unsent, pushStartedAt);
+            if (!auto) await clearQueue(supabase, unsent, pushStartedAt);
         }
 
-        return reply(200, { ...result, requestId, ...context });
+        return reply(200, { ...result, requestId, ...context, auto, notWritten: describeNotWritten(result) });
     } catch (error) {
         return reply(502, { error: errorText(error) });
     }
@@ -296,6 +322,47 @@ async function readRegister(
     }
 
     return rows;
+}
+
+/**
+ * Fill in the holiday each RH was declared against, from the leave request.
+ * Rows whose request does not say are left as they are, and the payload builder
+ * reports them rather than guessing.
+ */
+async function resolveRhDates(supabase: SupabaseClient, rows: LeaveRecordRow[]): Promise<LeaveRecordRow[]> {
+    const ids = [...new Set(rows.map(rhRequestToResolve).filter(Boolean))];
+    if (!ids.length) return rows;
+
+    const dates = new Map<string, string>();
+    for (const part of chunk(ids, EMP_FILTER_CHUNK)) {
+        const { data, error } = await supabase
+            .from("leave_requests").select("id, actual_rh_date").in("id", part);
+        if (error) throw new Error(`Reading the RH dates failed: ${error.message}`);
+        for (const r of data ?? []) if (r.actual_rh_date) dates.set(String(r.id), String(r.actual_rh_date));
+    }
+
+    return rows.map((row) => {
+        const rhDate = dates.get(rhRequestToResolve(row));
+        return rhDate ? withRhDate(row, rhDate) : row;
+    });
+}
+
+/** Everything the app sent that is not on the sheet afterwards, in words. */
+function describeNotWritten(result: Json): string[] {
+    const results = (result.results ?? []) as WriterResult[];
+    const unmatched = (result.unmatched ?? []) as { empId?: string; name?: string; reason?: string }[];
+    return [
+        ...unmatched.map((u) => `${u.name || u.empId}: ${u.reason}`),
+        ...results.flatMap((r) => [
+            ...((r.conflicts ?? []) as { cell: string; sheet: string; app: string }[]).map(
+                (c) => `${r.name || r.empId}: ${c.cell} already holds "${c.sheet}", the app has "${c.app}"`),
+            ...unplaced(r).map((w) => `${r.name || r.empId}: ${w}`),
+        ]),
+    ];
+}
+
+function unplaced(r: WriterResult): string[] {
+    return (r.warnings ?? []).filter((w) => NOT_WRITTEN.test(w));
 }
 
 async function postToSheet(url: string, payload: Json): Promise<Json> {
@@ -358,14 +425,15 @@ async function logPush(
 
 /**
  * Clear queue entries the sheet now reflects. An employee stays queued when it
- * could not be matched, had a conflict, or was skipped for a concurrent edit —
- * and when the app changed them again after this push started.
+ * could not be matched, had a conflict or a value with nowhere to go, was
+ * skipped for a concurrent edit, or is in `keep` — and when the app changed them again after this push started.
  */
 async function settleQueue(
     supabase: SupabaseClient,
     result: Json,
     rawIdsByEmpNo: Map<string, string[]>,
     pushStartedAt: string,
+    keep: Set<string>,
 ) {
     const results = (result.results ?? []) as WriterResult[];
     const unmatched = new Set(
@@ -380,7 +448,8 @@ async function settleQueue(
         if (!ids.length) continue;
         if (r.concurrentEdit) stuck.push({ ids, reason: "Row was being edited on the sheet; not written" });
         else if (r.conflicts?.length) stuck.push({ ids, reason: `${r.conflicts.length} cell(s) disagree with the sheet` });
-        else done.push(...ids);
+        else if (unplaced(r).length) stuck.push({ ids, reason: unplaced(r)[0].slice(0, 300) });
+        else done.push(...ids.filter((id) => !keep.has(id)));
     }
     for (const empNo of unmatched) {
         const ids = rawIdsByEmpNo.get(empNo) ?? [];

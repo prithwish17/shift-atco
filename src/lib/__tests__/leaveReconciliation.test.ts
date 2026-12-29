@@ -157,6 +157,13 @@ describe("splitIntoLeaveSegments", () => {
     });
   });
 
+  it("gives every restricted holiday its own segment", () => {
+    const out = splitIntoLeaveSegments(["2026-08-04", "2026-08-05", "2026-08-06"], "RH", { "2026-08-06": "CL" }, () => false);
+    expect(out.map((s) => [s.leaveType, s.startDate, s.endDate])).toEqual([
+      ["RH", "2026-08-04", "2026-08-04"], ["RH", "2026-08-05", "2026-08-05"], ["CL", "2026-08-06", "2026-08-06"],
+    ]);
+  });
+
   it("produces segments that never overlap, so the DB overlap trigger stays happy", () => {
     const segs = splitIntoLeaveSegments(
       range(1, 6),

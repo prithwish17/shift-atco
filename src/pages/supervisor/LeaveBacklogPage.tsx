@@ -44,6 +44,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { CompOffPicker } from "@/components/leave/CompOffPicker";
 import { useCompOffCandidates } from "@/hooks/useCompOffCandidates";
+import { useAutoSheetPush } from "@/hooks/useAutoSheetPush";
 import { useHolidaysByYear } from "@/hooks/useHolidayDashboard";
 import {
     monthsForItems,
@@ -144,6 +145,8 @@ export default function LeaveBacklogPage() {
     /** Assign a different leave type to different dates inside one run. */
     const [splitMode, setSplitMode] = useState(false);
     const [dateTypes, setDateTypes] = useState<Record<string, string>>({});
+    /** Day taken → the restricted holiday it was declared against. */
+    const [rhDates, setRhDates] = useState<Record<string, string>>({});
     /** Per-employee bulk apply, in the by-name view. */
     const [bulkType, setBulkType] = useState<string>("CL");
     const [bulkConfirmCode, setBulkConfirmCode] = useState<string | null>(null);
@@ -238,6 +241,7 @@ export default function LeaveBacklogPage() {
         setConflict(null);
         setSplitMode(false);
         setDateTypes({});
+        setRhDates({});
     }, [activeKey]);
 
     const needsCompOff =
@@ -249,6 +253,7 @@ export default function LeaveBacklogPage() {
     const balance = useEmployeeLeaveBalance(active?.employeeCode, selectedYear);
     const pushToSheet = usePushLeaveToSheet();
     const { data: pendingSheetCount = 0 } = useLeaveSheetPushQueueCount();
+    const { status: autoSheet, push: autoPushToSheet, reset: resetAutoSheet } = useAutoSheetPush();
 
     const isClosedHoliday = useMemo(() => {
         const chSet = new Set(
@@ -313,6 +318,13 @@ export default function LeaveBacklogPage() {
         [segments],
     );
 
+    const rhHolidays = useMemo(() => holidays.filter((h) => h.type === "RH"), [holidays]);
+    const rhSegments = segments.filter((seg) => seg.leaveType === "RH");
+    /** Taken on the holiday itself unless the supervisor says otherwise. */
+    const rhDateFor = (day: string) =>
+        rhDates[day] ?? (rhHolidays.some((h) => h.holiday_date === day) ? day : "");
+    const rhChosen = rhSegments.map((seg) => rhDateFor(seg.startDate));
+
     const badSegment = segments.find((seg) => segmentIssue(seg) !== null);
 
     const blockedReason = !active
@@ -321,6 +333,10 @@ export default function LeaveBacklogPage() {
           ? "Nothing to record"
           : badSegment
             ? `${fmt(badSegment.startDate)}–${fmt(badSegment.endDate)}: ${segmentIssue(badSegment)}`
+            : rhChosen.includes("")
+              ? "Choose which restricted holiday this leave was for"
+            : new Set(rhChosen).size < rhChosen.length
+              ? "The same restricted holiday is chosen twice"
             : compOffRequired > compOffIds.length
               ? `Select ${compOffRequired - compOffIds.length} more comp-off entr${
                     compOffRequired - compOffIds.length === 1 ? "y" : "ies"
@@ -374,6 +390,7 @@ export default function LeaveBacklogPage() {
                 expectedHash: sheetPreview?.payloadHash,
             });
             setSheetPreview(result);
+            resetAutoSheet();
             const held = (result.conflicts ?? 0) + (result.concurrentEdits ?? 0);
             toast({
                 title: result.cellsChanged ? "Sheet updated" : "Queue cleared",
@@ -425,6 +442,7 @@ export default function LeaveBacklogPage() {
                         seg.chDates.length > 0
                             ? seg.chDates.map((date) => ({ date, holiday_id: holidayIdFor(date) }))
                             : undefined,
+                    actualRhDate: seg.leaveType === "RH" ? rhDateFor(seg.startDate) : undefined,
                     batchId: currentBatch,
                     auditReason: reason.trim() || "Backfilled from roster",
                     allowUsedCompOff: allowUsedOverride,
@@ -470,6 +488,11 @@ export default function LeaveBacklogPage() {
                 description: err instanceof Error ? err.message : String(err),
                 variant: "destructive",
             });
+        } finally {
+            // Not awaited: the entry is saved, and the next one need not wait on Google.
+            if (recorded.length > 0) {
+                void autoPushToSheet({ code: active.employeeCode, name: active.employeeName });
+            }
         }
     };
 
@@ -482,8 +505,8 @@ export default function LeaveBacklogPage() {
      * that is entirely closed holidays — are skipped and named in the summary rather
      * than silently dropped.
      *
-     * COMP_OFF is deliberately unavailable here: it needs specific earned entries
-     * chosen per leave, which is exactly what the picker is for.
+     * COMP_OFF and RH are deliberately unavailable here: each leave needs its own
+     * earned entry or restricted holiday chosen, which only the form asks for.
      */
     const bulkApply = async (group: { code: string; name: string; runs: BacklogItem[] }) => {
         setBulkConfirmCode(null);
@@ -554,6 +577,7 @@ export default function LeaveBacklogPage() {
             });
         } finally {
             setBulkBusyCode(null);
+            if (done.length > 0) void autoPushToSheet({ code: group.code, name: group.name });
         }
     };
 
@@ -695,6 +719,39 @@ export default function LeaveBacklogPage() {
                             </Button>
                         </div>
                     </div>
+
+                    {autoSheet.state !== "idle" && (
+                        <div
+                            role="status"
+                            className={`mt-3 flex items-start gap-2 rounded-lg border p-2.5 text-xs ${
+                                autoSheet.state === "attention"
+                                    ? "border-amber-200 bg-amber-50 text-amber-900"
+                                    : autoSheet.state === "done"
+                                      ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+                                      : "border-slate-200 bg-slate-50 text-slate-700"
+                            }`}
+                        >
+                            {autoSheet.state === "sending" ? (
+                                <Loader2 className="mt-0.5 h-3.5 w-3.5 shrink-0 animate-spin" />
+                            ) : autoSheet.state === "done" ? (
+                                <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                            )}
+                            <div>
+                                {autoSheet.state === "sending"
+                                    ? `Updating the Google Sheet for ${autoSheet.names}…`
+                                    : autoSheet.message}
+                                {autoSheet.state === "attention" && (
+                                    <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                                        {autoSheet.details.map((d) => (
+                                            <li key={d}>{d}</li>
+                                        ))}
+                                    </ul>
+                                )}
+                            </div>
+                        </div>
+                    )}
 
                     {(cleared > 0 || remaining > 0) && (
                         <div className="mt-4">
@@ -900,7 +957,8 @@ export default function LeaveBacklogPage() {
                                                                                 {LEAVE_TYPES.filter(
                                                                                     (t) =>
                                                                                         t.value !==
-                                                                                        "COMP_OFF",
+                                                                                            "COMP_OFF" &&
+                                                                                        t.value !== "RH",
                                                                                 ).map((t) => (
                                                                                     <SelectItem
                                                                                         key={t.value}
@@ -1188,6 +1246,31 @@ export default function LeaveBacklogPage() {
                                             )}
                                         </div>
                                     )}
+
+                                    {rhSegments.map((seg) => (
+                                        <div key={seg.startDate} className="space-y-1.5">
+                                            <label className="text-sm font-medium">
+                                                Restricted holiday taken on {fmt(seg.startDate)}
+                                            </label>
+                                            <Select
+                                                value={rhDateFor(seg.startDate)}
+                                                onValueChange={(v) =>
+                                                    setRhDates((prev) => ({ ...prev, [seg.startDate]: v }))
+                                                }
+                                            >
+                                                <SelectTrigger>
+                                                    <SelectValue placeholder="Which holiday was it for?" />
+                                                </SelectTrigger>
+                                                <SelectContent>
+                                                    {rhHolidays.map((h) => (
+                                                        <SelectItem key={h.id} value={h.holiday_date}>
+                                                            {fmt(h.holiday_date)} · {h.name}
+                                                        </SelectItem>
+                                                    ))}
+                                                </SelectContent>
+                                            </Select>
+                                        </div>
+                                    ))}
 
                                     {compOffRequired > 0 && (
                                         <div className="space-y-1.5">

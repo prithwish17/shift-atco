@@ -312,6 +312,7 @@ Set these in **Vercel → Settings → Environment Variables**:
 | `LEAVE_SHEET_WEBAPP_URL` | the Apps Script `/exec` URL |
 | `LEAVE_SHEET_TOKEN` | its `ACCESS_TOKEN` |
 | `LEAVE_SHEET_TAB` | optional; the tab name if it is not `LEAVE_DATA` |
+| `LEAVE_SHEET_AUTO_PUSH` | optional; `true` sends each saved backlog entry straight away. Leave unset for the dialog only. |
 
 Point them at the **copy** while you are testing, and swap to the real workbook
 when you are ready. The endpoint requires an approved `supervisor` or `admin` in
@@ -400,10 +401,10 @@ Two things worth doing before the first real write:
 
 ## 9. Known gaps
 
-- **Half-day CLs typed only into the sheet are invisible to the app.** Approvals
-  and backfill write `CL_1ST` / `CL_2ND` register rows, and those are sent to
-  columns R–U. But the read feed never reads R–U back, so a half day that exists
-  only on the sheet is not in the register.
+- **Half-day CLs typed only into the sheet reach the app as full days.** The read
+  feed sends columns R–U as plain `CASUAL_LEAVE`. The writer will not add such a
+  date to C/L1–12 as well, but the register over-counts it until the read-feed
+  script sends `HALF_CASUAL_LEAVE`. See `leave/SHEET_INDEPENDENCE.md` §11.
 - **`leave_category = 'CH'` rows carry no holiday date.** The legacy importer
   keyed them on the comp-off date only, so they cannot be placed in a CH column.
   - The sender uses `COMP_OFF_EARNED` rows instead, which do keep the duty date.

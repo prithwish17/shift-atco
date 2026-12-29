@@ -544,7 +544,8 @@ export function splitIntoLeaveSegments(
 
   for (const date of dates) {
     const type = dateTypes[date] || defaultType;
-    if (bucketType !== null && type !== bucketType) {
+    // Each restricted holiday is its own leave, declared against its own date.
+    if (bucketType !== null && (type !== bucketType || type === "RH")) {
       out.push(build(bucket, bucketType));
       bucket = [];
     }
