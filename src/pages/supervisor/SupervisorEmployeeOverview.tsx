@@ -40,7 +40,7 @@ import {
 } from "@/hooks/useLicenseDashboard";
 import { type LeaveRequest } from "@/hooks/useLeaveRequests";
 import { getLeaveTypeLabel } from "@/lib/leaveConstants";
-import { getMasterDos, getRetirement } from "@/lib/retirement";
+import { getRetirement } from "@/lib/retirement";
 import { cn } from "@/lib/utils";
 
 /* ── helpers ─────────────────────────────────────────────────────────── */
@@ -252,7 +252,7 @@ export default function SupervisorEmployeeOverview() {
   }
 
   const details = (profile.profile_details || {}) as Record<string, unknown>;
-  const retirement = getRetirement(getMasterDos(details));
+  const retirement = getRetirement(profile.date_of_birth);
   const detail = (key: string) => {
     const value = details[key];
     return value === null || value === undefined || value === "" ? null : String(value);

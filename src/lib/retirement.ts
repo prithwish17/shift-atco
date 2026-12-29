@@ -7,16 +7,23 @@ export interface Retirement {
   remaining: string;
 }
 
+const RETIREMENT_AGE = 60;
+
 /**
- * The retirement date shown to people, from the DOS (date of superannuation)
- * column of the master sheet, which the weekly sync saves on the profile as
- * `profile_details.master_dos`.  Null when the sheet has none: it is never
- * guessed from the date of birth.
+ * Superannuation date for a date of birth ("yyyy-MM-dd"): the last day of the
+ * month in which the employee turns 60.  Someone born on the 1st completes 60
+ * years the day before, so they retire at the end of the previous month.
+ *
+ * The master sheet's DOS column (`profile_details.master_dos`) is not this
+ * date: it is filled for staff of any age who have left the station.
  */
-export function getRetirement(masterDos: unknown, now: Date = new Date()): Retirement | null {
-  if (typeof masterDos !== "string" || !masterDos) return null;
-  const date = parseISO(masterDos);
-  if (!isValid(date)) return null;
+export function getRetirement(dateOfBirth: string | null | undefined, now: Date = new Date()): Retirement | null {
+  if (!dateOfBirth) return null;
+  const born = parseISO(dateOfBirth);
+  if (!isValid(born)) return null;
+  // Day 0 is the last day of the month before.
+  const month = born.getDate() === 1 ? born.getMonth() : born.getMonth() + 1;
+  const date = new Date(born.getFullYear() + RETIREMENT_AGE, month, 0);
   return { date: format(date, "dd MMM yyyy"), remaining: describeRemaining(date, startOfDay(now)) };
 }
 
@@ -26,9 +33,4 @@ function describeRemaining(date: Date, today: Date): string {
   const { years = 0, months = 0, days = 0 } = intervalToDuration({ start: today, end: date });
   const parts = [years && `${years} yr`, months && `${months} mo`].filter(Boolean);
   return `${parts.length ? parts.join(" ") : `${days} day${days === 1 ? "" : "s"}`} left`;
-}
-
-/** `profile_details.master_dos` off a loaded profile. */
-export function getMasterDos(profileDetails: unknown): unknown {
-  return (profileDetails as Record<string, unknown> | null | undefined)?.master_dos;
 }

@@ -46,7 +46,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useUserProfile, useUsers } from "@/hooks/useUsers";
 import { buildEmployeeLicenseHealth, getHealthStatusLabel, type LicenseWithExtras } from "@/hooks/useLicenseDashboard";
 import { extractTraineeMilestone, formatTraineeDate, getScheduledTraineeMilestone, getTraineeStatusBadgeClass, getTraineeStatusLabel } from "@/lib/traineeMilestones";
-import { getMasterDos, getRetirement } from "@/lib/retirement";
+import { getRetirement } from "@/lib/retirement";
 import { cn } from "@/lib/utils";
 import ProfilePictureUpload from "@/components/ProfilePictureUpload";
 import { NotificationSettings } from "@/components/NotificationSettings";
@@ -393,7 +393,7 @@ export default function EmployeeProfile() {
     setIsEditing(false);
   };
 
-  const retirement = getRetirement(getMasterDos(profile?.profile_details));
+  const retirement = getRetirement(profile?.date_of_birth);
 
   const completionDates = useMemo(
     () =>

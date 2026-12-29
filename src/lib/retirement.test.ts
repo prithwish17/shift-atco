@@ -1,25 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { getMasterDos, getRetirement } from "./retirement";
+import { getRetirement } from "./retirement";
 
 const now = new Date(2026, 11, 29, 15, 30);
 
 describe("getRetirement", () => {
-  it("formats the date and the time left", () => {
-    expect(getRetirement("2030-08-31", now)).toEqual({ date: "31 Aug 2030", remaining: "3 yr 8 mo left" });
-    expect(getRetirement("2028-12-29", now)?.remaining).toBe("2 yr left");
-    expect(getRetirement("2027-03-31", now)?.remaining).toBe("3 mo left");
-    expect(getRetirement("2026-12-31", now)?.remaining).toBe("2 days left");
-    expect(getRetirement("2026-12-30", now)?.remaining).toBe("1 day left");
+  it("is the last day of the month of the 60th birthday", () => {
+    expect(getRetirement("1998-03-05", now)).toEqual({ date: "31 Mar 2058", remaining: "31 yr 3 mo left" });
+    expect(getRetirement("1966-03-31", now)?.date).toBe("31 Mar 2026");
+    expect(getRetirement("1968-02-29", now)?.date).toBe("29 Feb 2028");
+    expect(getRetirement("1970-12-10", now)?.date).toBe("31 Dec 2030");
   });
 
-  it("handles the day itself and past dates", () => {
-    expect(getRetirement("2026-12-29", now)?.remaining).toBe("Today");
-    expect(getRetirement("2026-11-30", now)?.remaining).toBe("Retired");
+  it("is a month earlier for someone born on the 1st", () => {
+    expect(getRetirement("1966-12-01", now)?.date).toBe("30 Nov 2026");
+    expect(getRetirement("1970-01-01", now)?.date).toBe("31 Dec 2029");
   });
 
-  it("returns null without a usable date", () => {
-    for (const value of [undefined, null, "", "not a date", 5]) expect(getRetirement(value, now)).toBeNull();
-    expect(getMasterDos(null)).toBeUndefined();
-    expect(getMasterDos({ master_dos: "2030-08-31" })).toBe("2030-08-31");
+  it("describes the time left", () => {
+    expect(getRetirement("1966-12-19", now)?.remaining).toBe("2 days left");
+    expect(getRetirement("1967-03-10", now)?.remaining).toBe("3 mo left");
+    expect(getRetirement("1966-12-19", new Date(2026, 11, 31, 9))?.remaining).toBe("Today");
+    expect(getRetirement("1966-11-15", now)?.remaining).toBe("Retired");
+  });
+
+  it("returns null without a usable date of birth", () => {
+    for (const value of [undefined, null, "", "not a date"]) expect(getRetirement(value, now)).toBeNull();
   });
 });

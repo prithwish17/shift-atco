@@ -71,13 +71,6 @@ type LatestRegistrationRecord = {
   created_at: string;
 };
 
-type EmployeeSearchProfile = {
-  employee_id: string | null;
-  full_name: string | null;
-  current_shift: string | null;
-  master_dos: string | null;
-};
-
 type EmployeeSuggestionRow = {
   employee_code: string;
   full_name: string;
@@ -210,9 +203,7 @@ export default function SupervisorDashboard() {
         await Promise.all([
           supabase
             .from("profiles")
-            .select<string, EmployeeSearchProfile>(
-              "employee_id, full_name, current_shift, master_dos:profile_details->>master_dos",
-            )
+            .select("employee_id, full_name, current_shift, date_of_birth")
             .or(`full_name.ilike.%${search}%,employee_id.ilike.%${search}%`)
             .neq("is_hidden", true)
             .limit(12),
@@ -230,7 +221,7 @@ export default function SupervisorDashboard() {
             employee_code: row.employee_id,
             full_name: row.full_name || row.employee_id,
             current_shift: row.current_shift || "",
-            retirement: getRetirement(row.master_dos),
+            retirement: getRetirement(row.date_of_birth),
           });
         });
       }

@@ -21,7 +21,7 @@ import { extractTraineeMilestone, getScheduledTraineeMilestone } from "@/lib/tra
 import { OjtDashboardSummary } from "@/components/ojt/OjtDashboardSummary";
 import { AnnouncementBanner } from "@/components/announcements/AnnouncementBanner";
 import { format, addDays, isSameDay, parse, parseISO, startOfMonth, endOfMonth, eachDayOfInterval, isAfter, isBefore, startOfDay, differenceInCalendarDays, differenceInYears } from "date-fns";
-import { getMasterDos, getRetirement } from "@/lib/retirement";
+import { getRetirement } from "@/lib/retirement";
 import { parseRosterDate } from "@/lib/rosterDate";
 import { dropOffTeamRosterRows } from "@/lib/shiftRoster";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -425,7 +425,7 @@ export default function EmployeeDashboard() {
     return doj ? Math.max(differenceInYears(new Date(), doj), 0) : null;
   })();
 
-  const retirement = getRetirement(getMasterDos(profile?.profile_details));
+  const retirement = getRetirement(profile?.date_of_birth);
 
   const nextHolidayDuty = nextHoliday
     ? nextHolidaySchedule.find((entry) => entry.duty_date === nextHoliday.holiday_date) ?? null
