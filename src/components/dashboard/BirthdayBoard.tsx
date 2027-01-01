@@ -4,17 +4,21 @@ import { Cake, ChevronDown, PartyPopper } from "lucide-react";
 import { Board } from "@/components/dashboard/Board";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { useTodaysBirthdays, type BirthdayPerson } from "@/hooks/useTodaysBirthdays";
+import { getTeamLabel } from "@/lib/proficiency";
 import { cn } from "@/lib/utils";
 
 /** Names shown before the rest fold away. */
 const VISIBLE_NAMES = 2;
 
 function BirthdayRow({ person }: { person: BirthdayPerson }) {
+  const details = [person.designation, person.current_shift ? getTeamLabel(person.current_shift) : null]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <li className="flex items-baseline justify-between gap-3 py-1.5">
-      <span className="min-w-0 truncate text-sm font-medium text-gray-900 dark:text-gray-100">{person.full_name}</span>
-      {person.designation ? (
-        <span className="shrink-0 text-[11px] text-gray-500 dark:text-gray-400 md:text-xs">{person.designation}</span>
+      <span className="min-w-0 break-words text-sm font-medium text-gray-900 dark:text-gray-100">{person.full_name}</span>
+      {details ? (
+        <span className="shrink-0 text-[11px] text-gray-500 dark:text-gray-400 md:text-xs">{details}</span>
       ) : null}
     </li>
   );
