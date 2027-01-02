@@ -96,6 +96,14 @@
 .rd-status span,
 .rd-list > div { font-weight: 400; }
 .rd-command .rd-person { font-weight: 460; }
+.rd-person .rd-turns {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--ink);
+  font-size: calc(1em - 1px);
+  font-weight: inherit;
+}
+.rd-turns span { white-space: nowrap; }
 .rd-ope { color: var(--ope); font-weight: 650; }
 .rd-command {
   flex: 1;
@@ -299,6 +307,7 @@
 .rd-landscape .rd-positions { font-size: .91em; }
 .rd-landscape .rd-positions thead th:first-child { width: 23%; }
 .rd-landscape .rd-positions tbody th { text-wrap: balance; }
+.rd-positions[data-halves] { table-layout: fixed; overflow-wrap: anywhere; }
 .rd-landscape .rd-matrix, .rd-landscape .rd-other {
   border: max(1px, .1em) solid var(--divider);
   border-radius: 0;
@@ -364,8 +373,6 @@
   padding-block: .35em;
 }
 .rd-arrival .rd-side-by-side { table-layout: fixed; }
-.rd-arrival .rd-half { float: left; color: var(--mint); font-size: .85em; margin: .12em .45em; }
-.rd-arrival .rd-half + .rd-side-by-side { width: calc(100% - 4em); table-layout: auto; }
 .rd-arrival .rd-person { overflow-wrap: anywhere; }
 
 .rd-training {

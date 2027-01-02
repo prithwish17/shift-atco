@@ -47,6 +47,10 @@ export interface RosterPerson {
   flags: string[];
   team: string;
   isOffTeam: boolean;
+  /** Where the cell sits in the sheet, merges included, when the scrape carried it. */
+  cellRange?: SheetRange;
+  /** Other turns written beside the name, such as "OCC 0830-0930". Set by the board. */
+  dutyNote?: string;
   /** True when this is the signed-in employee, so the grid can point at them. */
   isMe: boolean;
   /**
@@ -520,6 +524,8 @@ const UNIT_WORDS = new Set(
     ...POSITION_ORDER,
     // Ratings and suffixes the sheet writes after a unit, misspelling included.
     "RSR ACC PLR ADC ASR ALPHA APLHA",
+    // Other duties written as a turn: "SIM(0430-0515)", "OCC-CKT (1730-2130)".
+    "SIM CKT OJTI",
   ].flatMap((label) => label.match(/[A-Z]+/g) ?? []),
 );
 
@@ -528,7 +534,7 @@ const UNIT_WORDS = new Set(
  * instead of somebody's name.  Every word has to be a unit word, so a name that
  * merely starts like one is still a name; a lone initial is not enough.
  */
-function isUnitName(text: string, rowLabels: Set<string>) {
+export function isUnitName(text: string, rowLabels: Set<string> = new Set()) {
   const label = normalize(text);
   if (rowLabels.has(label)) return true;
   const words = label.match(/[A-Z]+/g) ?? [];
@@ -649,7 +655,7 @@ interface Placement {
 const ACC_GROUPS = new Set<ColumnGroupKey>(["rsr", "acc-plr", "acc-alpha"]);
 
 /** A cell's rectangle in the sheet: 1-based rows and columns, inclusive. */
-interface SheetRange {
+export interface SheetRange {
   r0: number;
   c0: number;
   r1: number;
@@ -864,6 +870,7 @@ export function buildRosterGrid(
         ...details,
         team,
         isOffTeam: team !== "G" && teams.length > 0 && !teams.includes(team),
+        cellRange: parseCellRange(entry.cell_range) ?? undefined,
         // Matched on the raw cell, which namesMatch already strips of the grade
         // and rating before comparing.
         isMe: Boolean(currentUserName) && namesMatch(raw, currentUserName),
