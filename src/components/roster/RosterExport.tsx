@@ -33,16 +33,17 @@ export default function RosterExport(props: BoardSnapshot) {
       if (error instanceof Error && error.name === "AbortError") return;
       // Some mobile browsers require a fresh tap after rendering the board.
       setReady(file);
-      if (ready) toast.error("Sharing failed. Download the image to share it manually.");
+      if (ready) toast.error("Sharing failed. Download the PDF to share it manually.");
     }
   }
 
   async function prepare(action: "download" | "share") {
     setBusy(true);
     try {
-      const { createBoardImage, createBoardPdf } = await import("./boardSnapshot");
-      if (action === "download") download(await createBoardPdf(props));
-      else await share(await createBoardImage(props));
+      const { createBoardPdf } = await import("./boardSnapshot");
+      const file = await createBoardPdf(props);
+      if (action === "download") download(file);
+      else await share(file);
     } catch {
       toast.error("Could not prepare the roster. Please try again.");
     } finally {
@@ -57,20 +58,21 @@ export default function RosterExport(props: BoardSnapshot) {
         <Download className="size-3.5" /> Download PDF
       </Button>
       <Button type="button" size="sm" disabled={busy} onClick={() => prepare("share")}
-        className="gap-1 rounded-full px-2 text-xs" title="Share the full shift as a Live Board image">
-        <Share2 className="size-3.5" /> Share
+        className="gap-1 rounded-full px-2 text-xs" title="Share the full shift as a 4K landscape PDF">
+        <Share2 className="size-3.5" /> Share PDF
       </Button>
       <Dialog open={!!ready} onOpenChange={open => { if (!open) setReady(null); }}>
         {ready && <DialogContent className="max-w-[min(92vw,26rem)]">
           <DialogHeader>
-            <DialogTitle>Share roster</DialogTitle>
+            <DialogTitle>Share roster PDF</DialogTitle>
             <DialogDescription>
-              {canShare(ready) ? "Your image is ready to share." : "This browser can’t share files directly. Download the image and copy the message to send with it."}
+              {canShare(ready) ? "Your PDF is ready to share." : "This browser can’t share this PDF directly. Download the PDF and copy the message to send with it."}
             </DialogDescription>
           </DialogHeader>
+          <p className="break-words text-sm font-medium">{ready.name}</p>
           <p className="select-text whitespace-pre-line text-sm">{text}</p>
-          {canShare(ready) && <Button onClick={() => share(ready)}>Share image</Button>}
-          <Button variant="outline" onClick={() => download(ready)}>Download image</Button>
+          {canShare(ready) && <Button onClick={() => share(ready)}>Share PDF</Button>}
+          <Button variant="outline" onClick={() => download(ready)}>Download PDF</Button>
           <Button variant="outline" onClick={async () => {
             try {
               await navigator.clipboard.writeText(text);
