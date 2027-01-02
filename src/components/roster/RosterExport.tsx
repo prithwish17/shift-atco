@@ -40,12 +40,11 @@ export default function RosterExport(props: BoardSnapshot) {
   async function prepare(action: "download" | "share") {
     setBusy(true);
     try {
-      const { createBoardImage } = await import("./boardSnapshot");
-      const file = await createBoardImage(props);
-      if (action === "download") download(file);
-      else await share(file);
+      const { createBoardImage, createBoardPdf } = await import("./boardSnapshot");
+      if (action === "download") download(await createBoardPdf(props));
+      else await share(await createBoardImage(props));
     } catch {
-      toast.error("Could not prepare the roster image. Please try again.");
+      toast.error("Could not prepare the roster. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -54,8 +53,8 @@ export default function RosterExport(props: BoardSnapshot) {
   return (
     <div className="flex gap-1" aria-busy={busy}>
       <Button type="button" variant="outline" size="sm" disabled={busy} onClick={() => prepare("download")}
-        className="gap-1 rounded-full px-2 text-xs" title="Download the full shift as a Live Board image">
-        <Download className="size-3.5" /> Download
+        className="gap-1 rounded-full px-2 text-xs" title="Download the full shift as a 4K landscape PDF">
+        <Download className="size-3.5" /> Download PDF
       </Button>
       <Button type="button" size="sm" disabled={busy} onClick={() => prepare("share")}
         className="gap-1 rounded-full px-2 text-xs" title="Share the full shift as a Live Board image">

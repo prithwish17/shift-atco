@@ -13,7 +13,7 @@ import {
   X,
 } from "lucide-react";
 
-import BoardRoster, { Command } from "./BoardRoster";
+import BoardRoster, { BoardHeader, Command } from "./BoardRoster";
 import { useBoardFit } from "./useBoardFit";
 import type { RosterGridModel } from "@/lib/rosterGrid";
 import { SHIFT_SLOTS, type ShiftCode, type ShiftRosterGroup } from "@/lib/shiftRoster";
@@ -58,10 +58,6 @@ interface Props {
 function ShiftGlyph({ code, className }: { code: ShiftCode; className?: string }) {
   const Icon = code === "M" ? Sun : code === "A" ? Sunset : Moon;
   return <Icon className={className} aria-hidden />;
-}
-
-function formatWindow(window: string) {
-  return window.replace(/(\d{2})(\d{2})/g, "$1:$2").replace(/\s*–\s*/, " – ");
 }
 
 function ControlButton({
@@ -115,7 +111,7 @@ export default function RosterDisplayMode({
   const [theme, setTheme] = useState<DisplayTheme>(() => {
     const saved = window.localStorage.getItem(THEME_KEY);
     if (saved === "light" || saved === "dark") return saved;
-    return "dark";
+    return "light";
   });
   useEffect(() => {
     window.localStorage.setItem(THEME_KEY, theme);
@@ -222,39 +218,25 @@ export default function RosterDisplayMode({
   const body = useMemo(() => {
     if (unpublishedMessage) return <p className="rd-empty">{unpublishedMessage}</p>;
     if (!group) return <p className="rd-empty">{refreshFailed ? "Roster unavailable" : "Loading roster…"}</p>;
-    return <BoardRoster model={gridModel} group={group} />;
+    return <BoardRoster landscape model={gridModel} group={group} />;
   }, [group, gridModel, unpublishedMessage, refreshFailed]);
   useBoardFit(contentRef, body);
 
   return createPortal(
     <div
       ref={rootRef}
-      className={cn("roster-display", theme === "dark" ? "dark" : "rd-light", idle && "rd-idle")}
+      className={cn("roster-display rd-landscape", theme === "dark" ? "dark" : "rd-light", idle && "rd-idle")}
       role="dialog"
       aria-modal="true"
       aria-label="Shift roster display"
     >
-      <header className="rd-header">
-        <div className="rd-shift">
-          <ShiftGlyph code={slot.code} className="rd-glyph" />
-          <div>
-            <b>{slot.name} Shift</b>
-            <div className="rd-window">Team {teams.join(" / ") || "—"} · {formatWindow(slot.window)}</div>
-          </div>
-        </div>
-        {group && !unpublishedMessage && gridModel && <Command model={gridModel} />}
-        <div className="rd-date">
-          <b>{format(date, "EEE, d MMM yyyy")}</b>
-          {derivedFromSchedules && <div>From schedules</div>}
-          <div className="rd-location">
-            <span className="rd-airport">NSCBIA Kolkata</span>
-            {refreshFailed && group ? <strong className="rd-warning">Refresh failed</strong> :
-              live && group && !unpublishedMessage && (
-                <span><strong className="rd-live">Live</strong> <time>{format(now, "HH:mm")}</time></span>
-              )}
-          </div>
-        </div>
-      </header>
+      <BoardHeader shift={slot} date={date} teams={teams} derived={derivedFromSchedules}>
+        {refreshFailed && group ? <strong className="rd-warning">Refresh failed</strong> :
+          live && group && !unpublishedMessage && (
+            <span><strong className="rd-live">Live</strong> <time>{format(now, "HH:mm")}</time></span>
+          )}
+      </BoardHeader>
+      {group && !unpublishedMessage && gridModel && <Command model={gridModel} />}
       <main ref={contentRef} className="rd-stage">{body}</main>
 
       {/* ── Controls: appear on mouse movement ── */}

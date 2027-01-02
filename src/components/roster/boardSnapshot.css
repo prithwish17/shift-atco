@@ -29,9 +29,16 @@
 .rd-snapshot .rd-other section { flex: auto; }
 .rd-snapshot footer { color: var(--quiet); font-size: 15px; line-height: 1.25; padding: 4px; }
 .rd-snapshot footer b { color: var(--blue); font-size: 22px; }
-/* Paint stripes on cells so later rows cannot overpaint a spanning name. */
-.rd-snapshot .rd-matrix tbody tr:nth-child(even) { background: transparent; }
-.rd-snapshot .rd-matrix tbody tr:nth-child(even) td[rowspan="1"] { background-color: var(--stripe); }
-
 .rd-snapshot.rd-compact { --gap: 7px; }
 .rd-snapshot.rd-compact .rd-matrix :is(td, th) { padding-block: 3px; }
+
+.roster-display.rd-pdf {
+  position: static;
+  width: 1920px;
+  height: 1080px;
+  --gap: 12px;
+}
+.rd-pdf .rd-header { font-size: 36px; }
+.rd-pdf .rd-command { font-size: 23px; flex-direction: row; }
+.rd-pdf footer { display: flex; justify-content: space-between; align-items: center; font-size: 18px; }
+.rd-pdf footer b { font-size: 23px; }

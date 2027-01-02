@@ -1,6 +1,47 @@
+import { format } from "date-fns";
+import type { ReactNode } from "react";
 import type { GridSection, RosterGridModel, RosterPerson } from "@/lib/rosterGrid";
 import type { ShiftRosterGroup } from "@/lib/shiftRoster";
 import { buildStatusBoxes } from "@/lib/rosterStatus";
+
+export function BoardHeader({ date, shift, teams, derived, children }: {
+  date: Date;
+  shift: Pick<ShiftRosterGroup, "name" | "window">;
+  teams: string[];
+  derived: boolean;
+  children?: ReactNode;
+}) {
+  return (
+    <header className="rd-header">
+      <div className="rd-shift">
+        <strong>Team {teams.join(" / ") || "—"}</strong>
+        <div>
+          <b>{shift.name} shift</b>
+          <div className="rd-window">{shift.window.replace(/(\d{2})(\d{2})/g, "$1:$2")}</div>
+        </div>
+      </div>
+      <div className="rd-date">
+        <b>{format(date, "EEEE, d MMM yyyy")}</b>
+        <div className="rd-location">
+          {derived && <span>From schedules</span>}
+          <span className="rd-airport">NSCBIA Kolkata</span>
+          {children}
+        </div>
+      </div>
+    </header>
+  );
+}
+
+// Keep merged assignments intact when balancing the two position tables.
+function splitPositions(section: GridSection): GridSection[] {
+  const { rows } = section;
+  if (section.key !== "positions" || rows.length < 2) return [section];
+  const split = Math.ceil(rows.length / 2);
+  if (rows.slice(0, split).some((row, i) => row.cells.some(cell => i + cell.rowSpan > split))) {
+    return [section];
+  }
+  return [rows.slice(0, split), rows.slice(split)].map(rows => ({ ...section, rows }));
+}
 
 function Assignment({ person }: { person: RosterPerson }) {
   const detail = [person.timeWindow, ...person.flags, person.isOffTeam && person.team].filter(Boolean);
@@ -58,21 +99,22 @@ function compactUnits(section: GridSection): GridSection {
   };
 }
 
-function Matrix({ section: source }: { section: GridSection }) {
+function Matrix({ section: source, sideBySide }: { section: GridSection; sideBySide: boolean }) {
   const section = compactUnits(source);
-  const headings: { label: string; group: string; span: number }[] = [];
-  for (const column of section.columns) {
+  const second = section.columns.findIndex(column => column.half === "2nd");
+  const headings: { label: string; group: string; span: number; start: number }[] = [];
+  for (const [start, column] of section.columns.entries()) {
     const last = headings[headings.length - 1];
     if (last?.label === column.label) last.span++;
-    else headings.push({ label: column.label, group: column.group, span: 1 });
+    else headings.push({ label: column.label, group: column.group, span: 1, start });
   }
   return (
     <table data-single-alpha={section.columns.filter(column => column.group === "acc-alpha").length === 1} className={`rd-matrix rd-${section.key}`} aria-label={section.title}>
       <thead>
         <tr>
-          <th scope="col">{section.title}</th>
-          {headings.map(({ label, group, span }) => (
-            <th key={label} data-group={group} scope="col" colSpan={span}>{label.replace(" · ", " ")}</th>
+          <th scope="col">{section.key === "units" ? "Sector" : "Position"}</th>
+          {headings.map(({ label, group, span, start }) => (
+            <th data-divider={second > 0 && start === second} key={label} data-group={group} scope="col" colSpan={span}>{label.replace(" · ", " ")}</th>
           ))}
         </tr>
       </thead>
@@ -84,12 +126,15 @@ function Matrix({ section: source }: { section: GridSection }) {
               <td
                 key={section.columns[index].key}
                 data-group={section.columns[index].group}
+                data-divider={second > 0 && index === second}
                 rowSpan={cell.rowSpan}
                 colSpan={cell.colSpan}
               >
-                {cell.people.length ? cell.people.map(person => (
-                  <Assignment key={person.key} person={person} />
-                )) : <span className="rd-vacant">—</span>}
+                {cell.people.length ? (
+                  <div className={sideBySide && cell.people.length > 1 ? "rd-side-by-side" : undefined}>
+                    {cell.people.map(person => <Assignment key={person.key} person={person} />)}
+                  </div>
+                ) : <span className="rd-vacant">—</span>}
                 {cell.rowSpan === 1 && cell.covers && cell.covers.length > 1 &&
                   <small>Covers {cell.covers.join(" + ")}</small>}
               </td>
@@ -101,10 +146,12 @@ function Matrix({ section: source }: { section: GridSection }) {
   );
 }
 
-export default function BoardRoster({ model, group }: {
+export default function BoardRoster({ model, group, landscape = false }: {
   model: RosterGridModel | null;
   group: ShiftRosterGroup;
+  landscape?: boolean;
 }) {
+  const sideBySide = landscape && (group.code === "M" || group.code === "A");
   const status = buildStatusBoxes(model, group).filter(box => box.entries.length);
   const other = model?.unplaced ?? [];
   const notes = model?.notes ?? [];
@@ -112,7 +159,9 @@ export default function BoardRoster({ model, group }: {
     <>
       {!!model?.sections.length && (
         <div className="rd-tables">
-          {model.sections.map((section, index) => <Matrix key={`${section.key}-${index}`} section={section} />)}
+          {model.sections.flatMap(section => landscape ? splitPositions(section) : [section]).map((section, index) => (
+            <Matrix key={`${section.key}-${index}`} section={section} sideBySide={sideBySide} />
+          ))}
         </div>
       )}
       {!model && group.members.length > 0 && (
