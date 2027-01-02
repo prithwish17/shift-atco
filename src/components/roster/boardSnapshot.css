@@ -6,5 +6,19 @@
 }
 .rd-pdf .rd-header { font-size: 36px; }
 .rd-pdf .rd-command { font-size: 23px; flex-direction: row; }
-.rd-pdf footer { display: flex; justify-content: space-between; align-items: center; font-size: 18px; }
-.rd-pdf footer b { font-size: 23px; }
+.rd-pdf footer { display: flex; justify-content: center; }
+.rd-pdf footer a {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 21px;
+  font-weight: 550;
+  color: #102b46;
+}
+.rd-pdf footer b {
+  padding: 7px 18px;
+  background: #102b46;
+  color: white;
+  border-radius: 6px;
+  font-size: 22px;
+}

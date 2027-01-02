@@ -8,6 +8,7 @@
   --blue: #87c6ff;
   --mint: #72dfcb;
   --gold: #ffcf79;
+  --ope: #ecd578;
   --plr: #cdb5ff;
   --alpha: #ffb08f;
   --rsr-tint: #87c6ff1f;
@@ -39,6 +40,7 @@
   --blue: #095da6;
   --mint: #006957;
   --gold: #8b5000;
+  --ope: #b58b00;
   --plr: #6438ad;
   --alpha: #a33a10;
   --rsr-tint: #2f8be01c;
@@ -94,6 +96,7 @@
 .rd-status span,
 .rd-list > div { font-weight: 400; }
 .rd-command .rd-person { font-weight: 460; }
+.rd-ope { color: var(--ope); font-weight: 650; }
 .rd-command {
   flex: 1;
   justify-content: space-evenly;
@@ -352,3 +355,68 @@
   border-left: max(1px, .085em) solid var(--line);
 }
 .rd-positions .rd-side-by-side:has(> :nth-child(2):last-child) { table-layout: fixed; }
+
+.rd-landscape .rd-arrival { grid-column: 1 / -1; font-size: .95em; table-layout: fixed; }
+.rd-landscape .rd-arrival tbody th {
+  width: 12%;
+  background: #102b46;
+  color: white;
+  padding-block: .35em;
+}
+.rd-arrival .rd-side-by-side { table-layout: fixed; }
+.rd-arrival .rd-half { float: left; color: var(--mint); font-size: .85em; margin: .12em .45em; }
+.rd-arrival .rd-half + .rd-side-by-side { width: calc(100% - 4em); table-layout: auto; }
+.rd-arrival .rd-person { overflow-wrap: anywhere; }
+
+.rd-training {
+  flex: none;
+  display: grid;
+  grid-template-columns: 12% 1fr;
+  align-items: stretch;
+  background: var(--panel);
+  border: max(2px, .13em) solid #08736b;
+  font-size: .88em;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
+}
+.rd-training strong {
+  display: flex;
+  align-items: center;
+  padding: .45em;
+  background: #07655e;
+  color: white;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+/* Pack whole instructions in sheet order. Only wrap text inside an entry
+   when the entry itself is wider than the available row. */
+.rd-training ol {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: max(1px, .09em);
+  background: #08736b;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rd-training li {
+  flex: 1 0 auto;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: .45em;
+  background: var(--panel);
+  padding: .27em .5em;
+}
+.rd-training li > span {
+  flex: none;
+  color: white;
+  background: #07655e;
+  font-size: .82em;
+  font-weight: 700;
+  line-height: 1.45;
+  min-width: 1.45em;
+  text-align: center;
+  border-radius: .22em;
+}

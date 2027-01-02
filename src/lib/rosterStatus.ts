@@ -54,6 +54,14 @@ class EntryList {
   }
 }
 
+/**
+ * The sheet's Extra Duty column holds two lists: the OPE names, then a
+ * "NORMAL DUTY" heading and the names working their ordinary duty.  The heading
+ * arrives as if it were a person, and only its place in the column says who is
+ * which, so this must read the rows in the order they were scraped.
+ */
+const NORMAL_DUTY_HEADING = /^NORMAL\s*DUT(Y|IES)\b/i;
+
 const personName = (person: RosterPerson) => person.name || person.raw;
 
 /** A flattened row's name still carries "NAME/ GRADE - RATING-SAR"; read it the grid's way. */
@@ -98,7 +106,13 @@ export function buildStatusBoxes(model: RosterGridModel | null, group: ShiftRost
 
     model.special.forEach((bucket) => {
       const target = bucket.key === "DUTY CHANGE" ? change : ope;
+      // Each team's sheet has its own column, and so its own heading.
+      const pastHeading = new Set<string>();
       bucket.people.forEach((person) => {
+        if (target === ope) {
+          if (NORMAL_DUTY_HEADING.test(person.raw.trim())) pastHeading.add(person.team);
+          if (pastHeading.has(person.team)) return;
+        }
         if (person.flags.includes("SAR")) sar.add(personName(person), bucket.label);
         target.add(personName(person), person.timeWindow);
       });
@@ -107,7 +121,9 @@ export function buildStatusBoxes(model: RosterGridModel | null, group: ShiftRost
 
   if (group) {
     group.onLeave.forEach((member) => leave.add(memberName(member), leaveDetail(member.duty) || leaveDetail(member.position)));
-    group.extraDuty.forEach((member) => ope.add(memberName(member), member.position));
+    // With a grid these are the same rows again, but sorted by name, which
+    // loses who came after the "NORMAL DUTY" heading.
+    if (!model) group.extraDuty.forEach((member) => ope.add(memberName(member), member.position));
     group.dutyChange.forEach((member) => change.add(memberName(member), member.position));
     // Without a grid the rating suffix is the only SAR signal.
     if (!model) {

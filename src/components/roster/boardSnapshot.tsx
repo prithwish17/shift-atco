@@ -18,13 +18,17 @@ export interface BoardSnapshot {
   derived: boolean;
 }
 
+const ATCORA_URL = "https://atcora.in/";
+
 function landscapeMarkup({ date, group, teams, model, derived }: BoardSnapshot) {
   return (
     <div className="roster-display rd-light rd-landscape rd-pdf">
       <BoardHeader date={date} shift={group} teams={teams} derived={derived} />
-      {model && <Command model={model} />}
+      {model && <Command model={model} group={group} />}
       <div className="rd-stage"><BoardRoster landscape model={model} group={group} /></div>
-      <footer><b>atcora.in</b><span>Your next shift, on your radar.</span></footer>
+      <footer>
+        <a href={ATCORA_URL}>Your roster, leave and more in one tap <b>Open atcora.in</b></a>
+      </footer>
     </div>
   );
 }
@@ -54,7 +58,18 @@ async function renderBoard(props: BoardSnapshot) {
       logging: false,
       backgroundColor: "#e8eef4",
     });
-    return canvas;
+    // Canvas capture flattens the anchor. Keep its bounds for the PDF link.
+    const link = board.querySelector("footer a")!.getBoundingClientRect();
+    const page = board.getBoundingClientRect();
+    return {
+      canvas,
+      link: {
+        x: (link.left - page.left) / page.width,
+        y: (link.top - page.top) / page.height,
+        width: link.width / page.width,
+        height: link.height / page.height,
+      },
+    };
   } finally {
     root.unmount();
     host.remove();
@@ -68,10 +83,13 @@ export function rosterPdfName(teams: string[], shift: string, date: Date) {
 
 export async function createBoardPdf(props: BoardSnapshot) {
   const { jsPDF } = await import("jspdf");
-  const canvas = await renderBoard(props);
+  const { canvas, link } = await renderBoard(props);
   try {
     const pdf = new jsPDF({ orientation: "landscape", unit: "pt", format: [960, 540] });
-    pdf.addImage(canvas, "PNG", 0, 0, 960, 540, undefined, "FAST");
+    const width = pdf.internal.pageSize.getWidth();
+    const height = pdf.internal.pageSize.getHeight();
+    pdf.addImage(canvas, "PNG", 0, 0, width, height, undefined, "FAST");
+    pdf.link(link.x * width, link.y * height, link.width * width, link.height * height, { url: ATCORA_URL });
     const name = rosterPdfName(props.teams, props.group.name, props.date);
     return new File([pdf.output("blob")], name, { type: "application/pdf" });
   } finally {

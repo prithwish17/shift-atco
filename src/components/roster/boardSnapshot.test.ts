@@ -56,6 +56,81 @@ describe("Landscape PDF and fullscreen board", () => {
     expect(render(false)).not.toContain("rd-side-by-side");
   });
 
+  it("places ARR+DEP & SEQ once between sectors and other positions", () => {
+    const positions = structuredClone(units);
+    positions.key = "positions";
+    positions.rows.forEach((row, index) => {
+      row.label = index ? "TWR" : "ARR+DEP & SEQ";
+      row.cells = row.cells.filter((_, i) => !positions.columns[i].covering);
+    });
+    positions.columns = positions.columns.filter(column => !column.covering);
+    const html = renderToStaticMarkup(createElement(BoardRoster, {
+      model: { ...model, sections: [units, positions] }, group, landscape: true,
+    }));
+    expect(html.match(/rd-arrival/g)).toHaveLength(1);
+    expect(html).toMatch(/rd-units.*rd-arrival.*1st half.*2nd half.*rd-positions.*TWR/);
+    expect(html.match(/>ARR\+DEP &amp; SEQ<\/th>/g)).toHaveLength(1);
+  });
+
+  it("keeps SAR and OPE inline, hides their summary boxes and separates training", () => {
+    const grid = structuredClone(model);
+    const person = grid.sections[0].rows[0].cells[0].people[0];
+    person.name = "Example Name";
+    person.flags = ["SAR"];
+    grid.special = ["EXTRA DUTY", "DUTY CHANGE"].map(key => ({
+      key, label: key, people: [{ ...person, name: "EXAMPLE NAME-AGM", flags: [] }],
+    }));
+    grid.notes = [{ key: "TRAINING", label: "Training", lines: ["Tower (0730-0900)", "Approach (1000-1100)"] }];
+    const html = renderToStaticMarkup(createElement(BoardRoster, { model: grid, group, landscape: true }));
+    expect(html).toContain('Example Name<small> SAR · <span class="rd-ope">OPE</span></small>');
+    expect(html).not.toMatch(/SAR Rated|Duty Change|Extra Duty/i);
+    expect(html).toContain('<section class="rd-training"><strong>Training</strong>');
+    expect(html).toContain('<span aria-hidden="true">1</span><div>Tower (0730-0900)</div>');
+    expect(html).toContain('<span aria-hidden="true">2</span><div>Approach (1000-1100)</div>');
+    expect(html).not.toContain("rd-other");
+  });
+
+  it("does not tag the names listed under the Normal Duty heading as OPE", () => {
+    const row = (employee_name: string, unit: string, position: string) =>
+      ({ date, team: "B", shift: "Morning", unit, position, employee_name });
+    const entries = [
+      row("ZOYA EXTRA/ SM - RSR-", "UBN", "RSR"),
+      row("YASH TIMED/ SM - RSR-", "UKN", "RSR"),
+      row("AMIT NORMAL/ SM - RSR-", "UKE", "RSR"),
+      row("ZOYA EXTRA-SM", "SPECIAL", "Extra Duty"),
+      row("YASH TIMED: UKN-RSR (0730-0930)", "SPECIAL", "Extra Duty"),
+      row("NORMAL DUTY", "SPECIAL", "Extra Duty"),
+      row("AMIT NORMAL-SM", "SPECIAL", "Extra Duty"),
+    ];
+    const shift = buildShiftRosterFromRosters(entries, date).groups.find(g => g.code === "M")!;
+    const grid = buildRosterGrid(entries, date, "M", "Morning", ["B"]);
+    const html = renderToStaticMarkup(createElement(BoardRoster, { model: grid, group: shift, landscape: true }));
+    expect(html).toMatch(/ZOYA EXTRA<small> <span class="rd-ope">/);
+    expect(html).toMatch(/YASH TIMED<small> <span class="rd-ope">/);
+    expect(html).toContain("AMIT NORMAL");
+    expect(html.match(/rd-ope/g)).toHaveLength(2);
+    expect(html).not.toMatch(/normal duty/i);
+  });
+
+  it("keeps extra duty names in the list when there is no grid", () => {
+    const extra = { key: "x", name: "EXTRA PERSON", duty: "", position: "A+M", team: "B", isOffTeam: false };
+    const html = renderToStaticMarkup(createElement(BoardRoster, {
+      model: null, group: { ...group, members: [], extraDuty: [extra] }, landscape: true,
+    }));
+    expect(html).toMatch(/EXTRA PERSON.*rd-ope.*A\+M/);
+    expect(html).not.toContain("No assignments published");
+  });
+
+  it("preserves slash-separated instructions from a combined training row", () => {
+    const entries = [{ date, unit: "TRAINING/ REMARKS", team: "B", shift: "Morning",
+      position: "Duty", employee_name: "ASR :: ONE/TWO (0700-0900)" }];
+    const grid = buildRosterGrid(entries, date, "M", "Morning", ["B"]);
+    const html = renderToStaticMarkup(createElement(BoardRoster, { model: grid, group, landscape: true }));
+    expect(html).toContain("rd-training");
+    expect(html).toContain(entries[0].employee_name);
+    expect(html).not.toContain("rd-positions");
+  });
+
   it("splits positions only when no assignment crosses the break", () => {
     const positions = structuredClone(units);
     positions.key = "positions";

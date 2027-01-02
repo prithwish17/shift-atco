@@ -236,7 +236,7 @@ export default function RosterDisplayMode({
             <span><strong className="rd-live">Live</strong> <time>{format(now, "HH:mm")}</time></span>
           )}
       </BoardHeader>
-      {group && !unpublishedMessage && gridModel && <Command model={gridModel} />}
+      {group && !unpublishedMessage && gridModel && <Command model={gridModel} group={group} />}
       <main ref={contentRef} className="rd-stage">{body}</main>
 
       {/* ── Controls: appear on mouse movement ── */}
